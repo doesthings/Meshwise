@@ -195,6 +195,151 @@ void PartBVH::build(const Model& m, const Part& part, unsigned threads) {
     nodes_.shrink_to_fit();
 }
 
+namespace {
+
+Vec3 closestOnSegment(const Vec3& p, const Vec3& a, const Vec3& b, float& t) {
+    Vec3 ab = b - a;
+    float l2 = dot(ab, ab);
+    t = l2 > 0.f ? std::clamp(dot(p - a, ab) / l2, 0.f, 1.f) : 0.f;
+    return a + ab * t;
+}
+
+}  // namespace
+
+Vec3 closestOnTriangle(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c, int& feature) {
+    using CP = ClosestPoint;
+    const Vec3 ab = b - a, ac = c - a, ap = p - a;
+    const float d1 = dot(ab, ap), d2 = dot(ac, ap);
+    if (d1 <= 0.f && d2 <= 0.f) { feature = CP::kVertex0; return a; }
+    const Vec3 bp = p - b;
+    const float d3 = dot(ab, bp), d4 = dot(ac, bp);
+    if (d3 >= 0.f && d4 <= d3) { feature = CP::kVertex1; return b; }
+    const Vec3 cp = p - c;
+    const float d5 = dot(ab, cp), d6 = dot(ac, cp);
+    if (d6 >= 0.f && d5 <= d6) { feature = CP::kVertex2; return c; }
+    const float vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
+    const float denom = va + vb + vc;  // |ab x ac|^2
+    if (!(denom > 1e-30f) || !std::isfinite(denom)) {
+        // Degenerate (needle or point): the closest of the three edges.
+        float t0, t1, t2;
+        Vec3 q0 = closestOnSegment(p, a, b, t0), q1 = closestOnSegment(p, b, c, t1), q2 = closestOnSegment(p, c, a, t2);
+        float e0 = length2(q0 - p), e1 = length2(q1 - p), e2 = length2(q2 - p);
+        if (e0 <= e1 && e0 <= e2) { feature = t0 <= 0.f ? CP::kVertex0 : t0 >= 1.f ? CP::kVertex1 : CP::kEdge01; return q0; }
+        if (e1 <= e2) { feature = t1 <= 0.f ? CP::kVertex1 : t1 >= 1.f ? CP::kVertex2 : CP::kEdge12; return q1; }
+        feature = t2 <= 0.f ? CP::kVertex2 : t2 >= 1.f ? CP::kVertex0 : CP::kEdge20;
+        return q2;
+    }
+    if (vc <= 0.f && d1 >= 0.f && d3 <= 0.f) {
+        const float l = d1 - d3;
+        feature = CP::kEdge01;
+        return a + ab * (l > 0.f ? d1 / l : 0.f);
+    }
+    if (vb <= 0.f && d2 >= 0.f && d6 <= 0.f) {
+        const float l = d2 - d6;
+        feature = CP::kEdge20;
+        return a + ac * (l > 0.f ? d2 / l : 0.f);
+    }
+    if (va <= 0.f && (d4 - d3) >= 0.f && (d5 - d6) >= 0.f) {
+        const float l = (d4 - d3) + (d5 - d6);
+        feature = CP::kEdge12;
+        return b + (c - b) * (l > 0.f ? (d4 - d3) / l : 0.f);
+    }
+    const float v = vb / denom, w = vc / denom;
+    feature = CP::kFace;
+    return a + ab * v + ac * w;
+}
+
+float PartBVH::boundsDistance2(const Vec3& p) const {
+    if (nodes_.empty()) return std::numeric_limits<float>::max();
+    const Node& n = nodes_[0];
+    float d2 = 0.f;
+    for (int a = 0; a < 3; ++a) {
+        float v = p[a] < n.bmin[a] ? n.bmin[a] - p[a] : (p[a] > n.bmax[a] ? p[a] - n.bmax[a] : 0.f);
+        d2 += v * v;
+    }
+    return d2;
+}
+
+bool PartBVH::closestPoint(const Model& m, const Vec3& p, ClosestPoint& out) const {
+    if (nodes_.empty()) return false;
+    auto box2 = [&p](const Node& n) {
+        float d2 = 0.f;
+        for (int a = 0; a < 3; ++a) {
+            float v = p[a] < n.bmin[a] ? n.bmin[a] - p[a] : (p[a] > n.bmax[a] ? p[a] - n.bmax[a] : 0.f);
+            d2 += v * v;
+        }
+        return d2;
+    };
+    float best2 = out.distance < std::numeric_limits<float>::max() ? out.distance * out.distance : std::numeric_limits<float>::max();
+    // Depth-first, nearer child first, pruned by the best distance so far. The tree is at most
+    // kMaxDepth deep and each level leaves at most one deferred sibling, so 128 entries suffice.
+    struct Entry { uint32_t node; float d2; };
+    Entry stack[128];
+    int sp = 0;
+    const float r0 = box2(nodes_[0]);
+    if (r0 >= best2) return false;
+    stack[sp++] = {0, r0};
+    bool improved = false;
+    const uint32_t* I = m.indices.data();
+    while (sp > 0) {
+        const Entry e = stack[--sp];
+        if (e.d2 >= best2) continue;
+        const Node& n = nodes_[e.node];
+        if (n.count > 0) {
+            for (uint32_t i = 0; i < n.count; ++i) {
+                const uint32_t tri = tris_[n.leftOrFirst + i];
+                int f;
+                Vec3 q = closestOnTriangle(p, m.vertex(I[3 * tri]), m.vertex(I[3 * tri + 1]), m.vertex(I[3 * tri + 2]), f);
+                float d2 = length2(q - p);
+                if (d2 < best2) {
+                    best2 = d2;
+                    out.triangle = tri;
+                    out.point = q;
+                    out.feature = f;
+                    improved = true;
+                }
+            }
+        } else {
+            const uint32_t l = n.leftOrFirst, r = l + 1;
+            const float dl = box2(nodes_[l]), dr = box2(nodes_[r]);
+            if (sp + 2 > 128) continue;  // unreachable with the depth limit; never overflow
+            if (dl <= dr) {
+                if (dr < best2) stack[sp++] = {r, dr};
+                if (dl < best2) stack[sp++] = {l, dl};
+            } else {
+                if (dl < best2) stack[sp++] = {l, dl};
+                if (dr < best2) stack[sp++] = {r, dr};
+            }
+        }
+    }
+    if (improved) out.distance = std::sqrt(best2);
+    return improved;
+}
+
+ClosestPoint ModelBVH::closestPoint(const Model& m, const Vec3& p, float maxDist, uint32_t hint) const {
+    ClosestPoint out;
+    out.distance = maxDist;
+    if (hint < m.triangleCount()) {
+        const uint32_t* I = m.indices.data();
+        int f;
+        Vec3 q = closestOnTriangle(p, m.vertex(I[3 * hint]), m.vertex(I[3 * hint + 1]), m.vertex(I[3 * hint + 2]), f);
+        float d = length(q - p);
+        if (d < out.distance) {
+            out.triangle = hint;
+            out.point = q;
+            out.distance = d;
+            out.feature = f;
+        }
+    }
+    for (const PartBVH& part : parts_) {
+        const float lim = out.distance < std::numeric_limits<float>::max() ? out.distance * out.distance : std::numeric_limits<float>::max();
+        if (part.boundsDistance2(p) >= lim) continue;
+        part.closestPoint(m, p, out);
+    }
+    if (!out.valid()) out.distance = std::numeric_limits<float>::max();
+    return out;
+}
+
 void ModelBVH::build(const Model& m, Progress progress) {
     parts_.assign(m.parts.size(), PartBVH());
     // Largest parts first for better load balancing.

@@ -4,6 +4,9 @@
 #include <thread>
 #include <unordered_set>
 
+#include "bvh.h"
+#include "parallel.h"
+
 namespace fsv {
 
 namespace {
@@ -752,6 +755,308 @@ Feature findFeature(const Model& m, const TriangleAdjacency* adj, const EdgeGrap
     if (edges && !edges->segA.empty() && edgeFeature(m, *edges, q, f)) return f;
     surfaceFeature(m, adj, q, f);
     return f;
+}
+
+// ---------------------------------------------------------------- whole-model hole scan
+
+namespace {
+
+// Facets of one wall meet along edges parallel to the hole's axis. Neighbours closer than
+// kHoleFlatDeg count as the same facet; up to kHoleCreaseDeg (an 8-sided hole bends 45° per
+// facet) they join when their shared edge runs along the axis found so far.
+constexpr float kHoleFlatDeg = 0.5f;
+constexpr float kHoleCreaseDeg = 50.f;
+constexpr float kHoleAxisDeg = 3.f;
+constexpr int kCoverageBins = 72;  // 5° each
+
+struct HoleScan {
+    const Model& m;
+    const TriangleAdjacency& adj;
+    std::vector<Vec3> normal;  // unit, outward (inside-out parts flipped)
+    std::vector<float> area;
+    std::vector<uint32_t> owner;  // hole that claimed the triangle
+    std::vector<uint32_t> stamp;  // per welded position, for collecting unique vertices
+    uint32_t stampId = 0;
+    float scale;
+
+    HoleScan(const Model& model, const TriangleAdjacency& a) : m(model), adj(a), scale(modelScale(model)) {}
+
+    Vec3 P(uint32_t f, int k) const { return m.vertex(m.indices[3 * f + k]); }
+
+    // Unique wall vertices of `tris`.
+    void collect(const std::vector<uint32_t>& tris, std::vector<Vec3>& pts) {
+        pts.clear();
+        if (++stampId == kNone) {
+            std::fill(stamp.begin(), stamp.end(), kNone);
+            stampId = 0;
+        }
+        for (uint32_t f : tris)
+            for (int k = 0; k < 3; ++k) {
+                uint32_t pid = m.posIds[m.indices[3 * f + k]];
+                if (stamp[pid] == stampId) continue;
+                stamp[pid] = stampId;
+                pts.push_back(P(f, k));
+            }
+    }
+
+    // Tests a smooth patch for a hole wall. On success `h` is filled and the wall's triangles
+    // (the patch grown over every facet that fits the circle) are claimed for hole `id`.
+    bool fit(const std::vector<uint32_t>& patch, uint32_t id, std::vector<uint32_t>& wall, std::vector<Vec3>& pts, HoleFeature& h) {
+        // Axis: the direction all wall normals are perpendicular to.
+        double C[3][3] = {};
+        double total = 0;
+        for (uint32_t f : patch) {
+            const Vec3& n = normal[f];
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j) C[i][j] += area[f] * n[i] * n[j];
+            total += area[f];
+        }
+        if (total <= 0) return false;
+        double w[3];
+        Vec3 ev[3];
+        eigenSym3(C, w, ev);
+        const double tr = w[0] + w[1] + w[2];
+        if (tr <= 0 || w[0] / tr > 0.02 || w[1] / tr < 0.02) return false;  // not a cylinder / just a flat strip
+        Vec3 axis = ev[0];
+        collect(patch, pts);
+        if (pts.size() < 6) return false;
+        Vec3 mean;
+        for (const Vec3& p : pts) mean += p;
+        mean = mean / (float)pts.size();
+        CircleFit c = fitCircle(pts, mean, axis);
+        if (!c.ok || c.radius <= 0 || c.radius > 10.f * scale || c.rms > 0.02f * c.radius) return false;
+
+        // The whole wall: every facet nearby that lies on this circle and faces sideways (pieces
+        // of the wall another patch took first, e.g. next to a chamfer, come back here).
+        const float tol = std::max(0.03f * c.radius, 1e-4f * scale);
+        auto radial = [&](const Vec3& p) {
+            Vec3 d = p - c.center;
+            return length(d - axis * dot(d, axis));
+        };
+        auto onWall = [&](uint32_t g) {
+            if (area[g] <= 0 || std::fabs(dot(normal[g], axis)) > 0.25f) return false;
+            for (int k = 0; k < 3; ++k)
+                if (std::fabs(radial(P(g, k)) - c.radius) > tol) return false;
+            return true;
+        };
+        wall.clear();
+        for (uint32_t f : patch)
+            if (owner[f] == kNone && onWall(f)) {
+                owner[f] = id;
+                wall.push_back(f);
+            }
+        if (wall.size() * 2 < patch.size()) {
+            for (uint32_t f : wall) owner[f] = kNone;
+            return false;
+        }
+        for (size_t head = 0; head < wall.size(); ++head) {
+            const uint32_t f = wall[head];
+            for (int k = 0; k < 3; ++k) {
+                uint32_t g = adj.neighbors[3 * f + k];
+                if (g == kNone || owner[g] != kNone || !onWall(g)) continue;
+                owner[g] = id;
+                wall.push_back(g);
+            }
+        }
+        auto release = [&]() {
+            for (uint32_t f : wall) owner[f] = kNone;
+            return false;
+        };
+
+        collect(wall, pts);
+        CircleFit c2 = fitCircle(pts, c.center, axis);
+        if (c2.ok && c2.rms <= 0.02f * c2.radius) c = c2;
+        Vec3 u, v;
+        basisFor(axis, u, v);
+        bool bins[kCoverageBins] = {};
+        double wallArea = 0, facing = 0;
+        for (uint32_t f : wall) {
+            float ang[3];
+            for (int k = 0; k < 3; ++k) {
+                Vec3 d = P(f, k) - c.center;
+                ang[k] = std::atan2(dot(d, v), dot(d, u));
+            }
+            std::sort(ang, ang + 3);
+            // The triangle covers the circle except for its largest angular gap.
+            float gaps[3] = {ang[1] - ang[0], ang[2] - ang[1], ang[0] + 2.f * kPi - ang[2]};
+            int big = gaps[0] >= gaps[1] ? (gaps[0] >= gaps[2] ? 0 : 2) : (gaps[1] >= gaps[2] ? 1 : 2);
+            float from = ang[(big + 1) % 3], span = 2.f * kPi - gaps[big];
+            int b0 = (int)std::floor((from + kPi) / (2.f * kPi) * kCoverageBins);
+            int nb = std::max(1, (int)std::ceil(span / (2.f * kPi) * kCoverageBins));
+            for (int i = 0; i < nb && i < kCoverageBins; ++i) bins[((b0 + i) % kCoverageBins + kCoverageBins) % kCoverageBins] = true;
+            Vec3 cen = (P(f, 0) + P(f, 1) + P(f, 2)) / 3.f - c.center;
+            Vec3 out = normalize(cen - axis * dot(cen, axis));
+            wallArea += area[f];
+            facing += area[f] * dot(normal[f], out);
+        }
+        int covered = 0;
+        for (bool b : bins) covered += b ? 1 : 0;
+        const float coverage = covered * 360.f / kCoverageBins;
+        // A hole goes more than half way round and its wall faces the axis.
+        if (coverage <= 180.f || wallArea <= 0 || facing > -0.5 * wallArea) return release();
+        float tmin = std::numeric_limits<float>::max(), tmax = -tmin;
+        for (const Vec3& p : pts) {
+            float t = dot(p - c.center, axis);
+            tmin = std::min(tmin, t);
+            tmax = std::max(tmax, t);
+        }
+        h.part = partOfTriangle(m, wall[0]);
+        h.axis = axis;
+        h.radius = c.radius;
+        h.fitError = c.rms;
+        h.a = c.center + axis * tmin;
+        h.b = c.center + axis * tmax;
+        h.center = (h.a + h.b) * 0.5f;
+        h.depth = tmax - tmin;
+        h.coverageDeg = coverage;
+        h.area = wallArea;
+        h.triangles = (uint32_t)wall.size();
+        return true;
+    }
+};
+
+// Pieces of one hole: same part, parallel axes on one line, same radius, close along the axis.
+bool sameHole(const HoleFeature& x, const HoleFeature& y) {
+    if (x.part != y.part) return false;
+    const float r = std::max(x.radius, y.radius);
+    const float tol = std::max(0.02f * r, 0.01f);
+    if (std::fabs(x.radius - y.radius) > tol || std::fabs(dot(x.axis, y.axis)) < std::cos(2.f * kPi / 180.f)) return false;
+    Vec3 d = y.center - x.center;
+    if (length(d - x.axis * dot(d, x.axis)) > tol) return false;
+    float ya = dot(y.a - x.a, x.axis), yb = dot(y.b - x.a, x.axis);
+    float lo = std::min(ya, yb), hi = std::max(ya, yb);
+    float gap = std::max(lo - x.depth, -hi);  // > 0 when the ranges don't overlap
+    return gap <= 2.f * r + 0.5f;
+}
+
+}  // namespace
+
+std::vector<HoleFeature> findHoles(const Model& m, const TriangleAdjacency* adjIn, const ModelBVH* bvh, Progress progress) {
+    std::vector<HoleFeature> holes;
+    const size_t nf = m.triangleCount();
+    if (nf == 0 || m.positionCount == 0) return holes;
+    std::unique_ptr<TriangleAdjacency> own;
+    const TriangleAdjacency* adj = adjIn;
+    if (!adj || adj->neighbors.size() != 3 * nf) {
+        own = buildAdjacency(m, progress.sub(0.f, 0.5f));
+        adj = own.get();
+    }
+    Progress scan = progress.sub(adj == own.get() ? 0.5f : 0.f, 1.f);
+    HoleScan s(m, *adj);
+    s.normal.resize(nf);
+    s.area.resize(nf);
+    parallelFor(nf, 50000, [&](size_t b, size_t e, unsigned) {
+        for (size_t f = b; f < e; ++f) {
+            Vec3 cr = cross(s.P((uint32_t)f, 1) - s.P((uint32_t)f, 0), s.P((uint32_t)f, 2) - s.P((uint32_t)f, 0));
+            float l = length(cr);
+            const bool flip = m.parts[(size_t)partOfTriangle(m, (uint32_t)f)].volume < 0;
+            s.area[f] = std::isfinite(l) ? 0.5f * l : 0.f;
+            s.normal[f] = l > 0.f ? cr / (flip ? -l : l) : Vec3(0, 0, 0);
+        }
+    });
+    s.owner.assign(nf, kNone);
+    s.stamp.assign(m.positionCount, kNone);
+
+    const float cosFlat = std::cos(kHoleFlatDeg * kPi / 180.f);
+    const float cosCrease = std::cos(kHoleCreaseDeg * kPi / 180.f);
+    const float cosAxis = std::cos(kHoleAxisDeg * kPi / 180.f);
+    std::vector<uint8_t> seen(nf, 0);
+    std::vector<uint32_t> patch, wall;
+    std::vector<Vec3> pts;
+    patch.reserve(4096);
+    for (uint32_t seed = 0; seed < nf; ++seed) {
+        if ((seed & 0x3FFF) == 0) scan.report((float)seed / (float)nf);
+        if (seen[seed] || s.area[seed] <= 0 || s.owner[seed] != kNone) continue;
+        // Smooth patch: coplanar neighbours, or creases along one axis.
+        patch.clear();
+        patch.push_back(seed);
+        seen[seed] = 1;
+        Vec3 axis;
+        bool hasAxis = false;
+        for (size_t head = 0; head < patch.size(); ++head) {
+            const uint32_t f = patch[head];
+            for (int k = 0; k < 3; ++k) {
+                const uint32_t g = adj->neighbors[3 * f + k];
+                if (g == kNone || seen[g] || s.area[g] <= 0) continue;
+                const float c = dot(s.normal[f], s.normal[g]);
+                if (c < cosCrease) continue;
+                if (c < cosFlat) {
+                    Vec3 e = s.P(f, (k + 1) % 3) - s.P(f, k);
+                    float l = length(e);
+                    if (!(l > 0.f)) continue;
+                    e = e / l;
+                    if (!hasAxis) {
+                        axis = e;
+                        hasAxis = true;
+                    } else if (std::fabs(dot(e, axis)) < cosAxis) {
+                        continue;
+                    }
+                }
+                seen[g] = 1;
+                patch.push_back(g);
+            }
+        }
+        if (!hasAxis || patch.size() < 6) continue;
+        HoleFeature h;
+        if (s.fit(patch, (uint32_t)holes.size(), wall, pts, h)) holes.push_back(h);
+    }
+
+    // Merge the pieces of one hole.
+    std::vector<HoleFeature> merged;
+    std::vector<uint8_t> used(holes.size(), 0);
+    for (size_t i = 0; i < holes.size(); ++i) {
+        if (used[i]) continue;
+        HoleFeature h = holes[i];
+        for (bool again = true; again;) {
+            again = false;
+            for (size_t j = i + 1; j < holes.size(); ++j) {
+                if (used[j] || !sameHole(h, holes[j])) continue;
+                const HoleFeature& o = holes[j];
+                float ta = dot(o.a - h.a, h.axis), tb = dot(o.b - h.a, h.axis);
+                float lo = std::min(0.f, std::min(ta, tb)), hi = std::max(h.depth, std::max(ta, tb));
+                Vec3 base = h.a;
+                h.a = base + h.axis * lo;
+                h.b = base + h.axis * hi;
+                h.center = (h.a + h.b) * 0.5f;
+                h.depth = hi - lo;
+                double wsum = h.area + o.area;
+                if (wsum > 0) h.radius = (float)((h.radius * h.area + o.radius * o.area) / wsum);
+                h.fitError = std::max(h.fitError, o.fitError);
+                h.coverageDeg = std::max(h.coverageDeg, o.coverageDeg);
+                h.area = wsum;
+                h.triangles += o.triangles;
+                used[j] = 1;
+                again = true;
+            }
+        }
+        merged.push_back(h);
+    }
+
+    // Through or blind: look along the axis past each end of the wall for a floor.
+    if (bvh && bvh->partCount() == m.parts.size()) {
+        for (HoleFeature& h : merged) {
+            const PartBVH& pb = bvh->part((size_t)h.part);
+            bool open[2];
+            for (int e = 0; e < 2; ++e) {
+                Vec3 dir = e == 0 ? -h.axis : h.axis;
+                Ray ray{h.center, dir};
+                Hit hit;
+                // A flat floor sits at the end of the wall, a drill point a little further.
+                const float reach = 0.5f * h.depth + std::max(h.radius, 0.05f);
+                open[e] = !pb.intersect(m, ray, 0.f, reach, hit);
+            }
+            h.through = open[0] && open[1] ? 1 : 0;
+        }
+    }
+    std::sort(merged.begin(), merged.end(), [](const HoleFeature& x, const HoleFeature& y) {
+        if (x.part != y.part) return x.part < y.part;
+        if (x.radius != y.radius) return x.radius < y.radius;
+        if (x.center.x != y.center.x) return x.center.x < y.center.x;
+        if (x.center.y != y.center.y) return x.center.y < y.center.y;
+        return x.center.z < y.center.z;
+    });
+    scan.report(1.f);
+    return merged;
 }
 
 }  // namespace fsv
