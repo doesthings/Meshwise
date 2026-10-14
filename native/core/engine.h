@@ -155,6 +155,8 @@ public:
 
     // Test hook: runs on the GL thread right before a model upload, with only glMu_ held.
     void setUploadHookForTests(std::function<void()> hook);
+    // Test hook: how many times the overlay model went to the GPU in this GL context.
+    uint64_t overlayUploadsForTests();
 
 private:
     void markPartsDirty() { partsDirty_ = true; ++sceneVersion_; }

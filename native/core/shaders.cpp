@@ -28,7 +28,7 @@ layout(location = 2) in vec4 aColor;
 layout(location = 3) in uint aPart;
 layout(location = 4) in float aScalar;
 uniform mat4 uViewProj;
-uniform int uPass;  // 0 = opaque parts, 1 = ghosted parts, 2 = every visible part (highlight)
+uniform int uPass;  // 0 = opaque parts, 1 = ghosted parts, 2 = every visible part, no section caps
 // The overlay model has no part state: uModel places it, uOvColor (sRGB + alpha) and
 // uOvMaterial (roughness, metalness, flags, clearcoat) style it.
 uniform int uOverlay;
@@ -314,8 +314,9 @@ void main() {
     rough = 0.55; metal = 0.0; clearcoat = 0.0;
   }
   if (uDraw == 2 && !gl_FrontFacing && uMode != 5) {
-    // Solid overlay seen from behind: faces wound inside out, or the inside through a hole.
-    base = mix(base, toLin(vec3(0.86, 0.30, 0.32)), 0.7);
+    // Solid overlay seen from behind (faces wound inside out, or the inside through a hole):
+    // the app's "critical" red, so flipped faces stand out.
+    base = mix(base, toLin(vec3(0.898, 0.282, 0.302)), 0.85);
   }
   vec3 col = shade(N, V, base, rough, metal, clearcoat);
   if (uDraw == 0) {

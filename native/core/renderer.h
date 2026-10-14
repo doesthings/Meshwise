@@ -113,6 +113,7 @@ public:
     void uploadOverlay(const Model& m);
     void clearOverlay();
     bool hasOverlay() const { return ovCount_ > 0; }
+    uint64_t overlayUploads() const { return ovGeneration_; }
     void uploadOverlayScalars(const std::vector<float>& s);
     void clearOverlayScalars();
     // Triangle highlight: `indices` holds 3 render-vertex indices per triangle of the model it
@@ -141,7 +142,7 @@ private:
     struct MeshDraw {
         GLuint vao = 0;
         uint32_t count = 0;
-        int pass = 0;          // 0 opaque parts, 1 ghosted parts, 2 every visible part
+        int pass = 0;          // 0 opaque parts, 1 ghosted parts, 2 every visible part, no caps
         int capPass = 0;       // section: 0 outside faces, 1 interior faces as caps
         DrawKind kind = kDrawModel;
         int mode = 0;          // shading mode after fallbacks
@@ -166,7 +167,7 @@ private:
     void renderShadowMap(const FrameParams& f, const ShadowKey& casters);
     void drawMesh(Program& p, const FrameParams& f, const RenderOptions& o, int pass, int capPass = 0);
     void drawSurface(Program& p, const FrameParams& f, const RenderOptions& o, const MeshDraw& d);
-    void drawSolid(const FrameParams& f, const RenderOptions& o, const MeshDraw& d);
+    void drawSolidOverlay(const FrameParams& f, const RenderOptions& o, float bias);
     void drawGhostOverlay(const FrameParams& f, const RenderOptions& o, bool mainShown);
     void drawHighlight(const FrameParams& f, const RenderOptions& o, bool onOverlay, float bias);
     void drawSectionDepth(const FrameParams& f, const RenderOptions& o);

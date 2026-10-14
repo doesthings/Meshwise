@@ -275,6 +275,11 @@ void Engine::setUploadHookForTests(std::function<void()> hook) {
     uploadHook_ = std::move(hook);
 }
 
+uint64_t Engine::overlayUploadsForTests() {
+    std::lock_guard<std::mutex> gl(glMu_);
+    return renderer_.overlayUploads();
+}
+
 void Engine::setModel(std::shared_ptr<const Model> model, bool resetView) {
     std::lock_guard<std::mutex> lk(mu_);
     model_ = std::move(model);

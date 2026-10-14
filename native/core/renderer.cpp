@@ -598,29 +598,23 @@ void Renderer::drawSurface(Program& p, const FrameParams& f, const RenderOptions
     glBindVertexArray(0);
 }
 
-void Renderer::drawSolid(const FrameParams& f, const RenderOptions& o, const MeshDraw& d) {
+// The overlay, opaque. The section cut applies but draws no caps: the overlay is often an open
+// or inside-out mesh (the model before a repair), where caps would be wrong; through the cut its
+// inside shows, tinted like any face seen from behind.
+void Renderer::drawSolidOverlay(const FrameParams& f, const RenderOptions& o, float bias) {
+    MeshDraw d;
+    d.vao = ovVao_;
+    d.count = ovCount_;
+    d.pass = 2;  // no cap passes
+    d.kind = kDrawSolid;
+    d.mode = (o.mode == ShadingMode::Deviation && ovScalars_) ? 5 : 0;
+    d.overlay = true;
+    d.bias = bias;
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
     glDepthMask(GL_TRUE);
-    if (d.overlay && ovXf_.mirrored) glFrontFace(GL_CW);
-    if (!o.section) {
-        drawSurface(mesh_[0], f, o, d);
-    } else {
-        // 1) outside faces, 2) interior faces seen through the cut drawn as caps and marked
-        // in the stencil buffer, 3) plane depth written on the cap pixels.
-        MeshDraw pass = d;
-        pass.capPass = 0;
-        drawSurface(mesh_[1], f, o, pass);
-        glEnable(GL_STENCIL_TEST);
-        glStencilMask(0xFF);
-        if (d.overlay) glClear(GL_STENCIL_BUFFER_BIT);  // the shown model's caps are done
-        glStencilFunc(GL_ALWAYS, 1, 0xFF);
-        glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-        pass.capPass = 1;
-        drawSurface(mesh_[1], f, o, pass);
-        drawSectionDepth(f, o);
-        glDisable(GL_STENCIL_TEST);
-    }
+    if (ovXf_.mirrored) glFrontFace(GL_CW);
+    drawSurface(mesh_[o.section ? 1 : 0], f, o, d);
     glFrontFace(GL_CCW);
 }
 
@@ -907,16 +901,7 @@ void Renderer::render(const FrameParams& f, const RenderOptions& o, GLuint targe
         }
         glDisable(GL_POLYGON_OFFSET_FILL);
     }
-    if (solidOverlay) {
-        MeshDraw d;
-        d.vao = ovVao_;
-        d.count = ovCount_;
-        d.kind = kDrawSolid;
-        d.mode = (o.mode == ShadingMode::Deviation && ovScalars_) ? 5 : 0;
-        d.overlay = true;
-        d.bias = overlayBias;
-        drawSolid(f, o, d);
-    }
+    if (solidOverlay) drawSolidOverlay(f, o, overlayBias);
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
