@@ -799,6 +799,40 @@ struct HoleScan {
             }
     }
 
+    // How far round the axis `tris` go (degrees) and how much their normals face it (area
+    // weighted mean of normal . outward radial direction: -1 for a hole wall, +1 for a boss).
+    void shape(const std::vector<uint32_t>& tris, const Vec3& center, const Vec3& axis, float& coverage, double& facing,
+               double& wallArea) const {
+        Vec3 u, v;
+        basisFor(axis, u, v);
+        bool bins[kCoverageBins] = {};
+        wallArea = 0;
+        facing = 0;
+        for (uint32_t f : tris) {
+            float ang[3];
+            for (int k = 0; k < 3; ++k) {
+                Vec3 d = P(f, k) - center;
+                ang[k] = std::atan2(dot(d, v), dot(d, u));
+            }
+            std::sort(ang, ang + 3);
+            // The triangle covers the circle except for its largest angular gap.
+            float gaps[3] = {ang[1] - ang[0], ang[2] - ang[1], ang[0] + 2.f * kPi - ang[2]};
+            int big = gaps[0] >= gaps[1] ? (gaps[0] >= gaps[2] ? 0 : 2) : (gaps[1] >= gaps[2] ? 1 : 2);
+            float from = ang[(big + 1) % 3], span = 2.f * kPi - gaps[big];
+            int b0 = (int)std::floor((from + kPi) / (2.f * kPi) * kCoverageBins);
+            int nb = std::max(1, (int)std::ceil(span / (2.f * kPi) * kCoverageBins));
+            for (int i = 0; i < nb && i < kCoverageBins; ++i) bins[((b0 + i) % kCoverageBins + kCoverageBins) % kCoverageBins] = true;
+            Vec3 cen = (P(f, 0) + P(f, 1) + P(f, 2)) / 3.f - center;
+            Vec3 out = normalize(cen - axis * dot(cen, axis));
+            wallArea += area[f];
+            facing += area[f] * dot(normal[f], out);
+        }
+        int covered = 0;
+        for (bool b : bins) covered += b ? 1 : 0;
+        coverage = covered * 360.f / kCoverageBins;
+        if (wallArea > 0) facing /= wallArea;
+    }
+
     // Tests a smooth patch for a hole wall. On success `h` is filled and the wall's triangles
     // (the patch grown over every facet that fits the circle) are claimed for hole `id`.
     bool fit(const std::vector<uint32_t>& patch, uint32_t id, std::vector<uint32_t>& wall, std::vector<Vec3>& pts, HoleFeature& h) {
@@ -825,18 +859,29 @@ struct HoleScan {
         mean = mean / (float)pts.size();
         CircleFit c = fitCircle(pts, mean, axis);
         if (!c.ok || c.radius <= 0 || c.radius > 10.f * scale || c.rms > 0.02f * c.radius) return false;
+        // Cheap checks on the patch first: it faces the axis and goes a good way round.
+        float coverage;
+        double facing, wallArea;
+        shape(patch, c.center, axis, coverage, facing, wallArea);
+        if (facing > -0.5 || coverage < 90.f) return false;
+        float tmin = std::numeric_limits<float>::max(), tmax = -tmin;
+        for (const Vec3& p : pts) {
+            const float t = dot(p - c.center, axis);
+            tmin = std::min(tmin, t);
+            tmax = std::max(tmax, t);
+        }
 
-        // The whole wall: every facet nearby that lies on this circle and faces sideways (pieces
-        // of the wall another patch took first, e.g. next to a chamfer, come back here).
+        // The whole wall: every facet next to it that lies on this circle and faces sideways
+        // (pieces of the wall another patch took first, e.g. next to a chamfer, come back here).
         const float tol = std::max(0.03f * c.radius, 1e-4f * scale);
-        auto radial = [&](const Vec3& p) {
-            Vec3 d = p - c.center;
-            return length(d - axis * dot(d, axis));
-        };
+        const float t0 = tmin - 0.5f * c.radius, t1 = tmax + 0.5f * c.radius;
         auto onWall = [&](uint32_t g) {
             if (area[g] <= 0 || std::fabs(dot(normal[g], axis)) > 0.25f) return false;
-            for (int k = 0; k < 3; ++k)
-                if (std::fabs(radial(P(g, k)) - c.radius) > tol) return false;
+            for (int k = 0; k < 3; ++k) {
+                const Vec3 d = P(g, k) - c.center;
+                const float t = dot(d, axis);
+                if (t < t0 || t > t1 || std::fabs(length(d - axis * t) - c.radius) > tol) return false;
+            }
             return true;
         };
         wall.clear();
@@ -858,45 +903,19 @@ struct HoleScan {
                 wall.push_back(g);
             }
         }
-        auto release = [&]() {
-            for (uint32_t f : wall) owner[f] = kNone;
-            return false;
-        };
-
         collect(wall, pts);
         CircleFit c2 = fitCircle(pts, c.center, axis);
         if (c2.ok && c2.rms <= 0.02f * c2.radius) c = c2;
-        Vec3 u, v;
-        basisFor(axis, u, v);
-        bool bins[kCoverageBins] = {};
-        double wallArea = 0, facing = 0;
-        for (uint32_t f : wall) {
-            float ang[3];
-            for (int k = 0; k < 3; ++k) {
-                Vec3 d = P(f, k) - c.center;
-                ang[k] = std::atan2(dot(d, v), dot(d, u));
-            }
-            std::sort(ang, ang + 3);
-            // The triangle covers the circle except for its largest angular gap.
-            float gaps[3] = {ang[1] - ang[0], ang[2] - ang[1], ang[0] + 2.f * kPi - ang[2]};
-            int big = gaps[0] >= gaps[1] ? (gaps[0] >= gaps[2] ? 0 : 2) : (gaps[1] >= gaps[2] ? 1 : 2);
-            float from = ang[(big + 1) % 3], span = 2.f * kPi - gaps[big];
-            int b0 = (int)std::floor((from + kPi) / (2.f * kPi) * kCoverageBins);
-            int nb = std::max(1, (int)std::ceil(span / (2.f * kPi) * kCoverageBins));
-            for (int i = 0; i < nb && i < kCoverageBins; ++i) bins[((b0 + i) % kCoverageBins + kCoverageBins) % kCoverageBins] = true;
-            Vec3 cen = (P(f, 0) + P(f, 1) + P(f, 2)) / 3.f - c.center;
-            Vec3 out = normalize(cen - axis * dot(cen, axis));
-            wallArea += area[f];
-            facing += area[f] * dot(normal[f], out);
-        }
-        int covered = 0;
-        for (bool b : bins) covered += b ? 1 : 0;
-        const float coverage = covered * 360.f / kCoverageBins;
+        shape(wall, c.center, axis, coverage, facing, wallArea);
         // A hole goes more than half way round and its wall faces the axis.
-        if (coverage <= 180.f || wallArea <= 0 || facing > -0.5 * wallArea) return release();
-        float tmin = std::numeric_limits<float>::max(), tmax = -tmin;
+        if (coverage <= 180.f || wallArea <= 0 || facing > -0.5) {
+            for (uint32_t f : wall) owner[f] = kNone;
+            return false;
+        }
+        tmin = std::numeric_limits<float>::max();
+        tmax = -tmin;
         for (const Vec3& p : pts) {
-            float t = dot(p - c.center, axis);
+            const float t = dot(p - c.center, axis);
             tmin = std::min(tmin, t);
             tmax = std::max(tmax, t);
         }
