@@ -27,12 +27,18 @@ set(FSV_CORE_SOURCES
   core/feature_finder.cpp
   core/print_prep.cpp
   core/print_estimate.cpp
+  core/print_check.cpp
+  core/mesh_repair.cpp
+  core/compare.cpp
   core/exporters.cpp
   core/camera.cpp
   core/shaders.cpp
   core/renderer.cpp
   core/engine.cpp
 )
+
+# JNI entry points, one file per feature (jni_core.cpp, jni_repair.cpp, ...).
+file(GLOB FSV_JNI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/jni/jni_*.cpp)
 
 find_package(ZLIB REQUIRED)
 
@@ -52,7 +58,7 @@ if(ANDROID)
   target_link_libraries(fsvcore PUBLIC ${GLES3_LIB} ${LOG_LIB})
   target_compile_definitions(fsvcore PUBLIC FSV_ANDROID=1)
 
-  add_library(meshwise SHARED jni/jni_core.cpp)
+  add_library(meshwise SHARED ${FSV_JNI_SOURCES})
   target_link_libraries(meshwise PRIVATE fsvcore ${JNIGRAPHICS_LIB} android)
   target_link_options(meshwise PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
   set_target_properties(meshwise PROPERTIES CXX_VISIBILITY_PRESET hidden)
@@ -73,7 +79,9 @@ else()
   add_executable(fsv_render host/render_main.cpp host/egl_context.cpp host/png.cpp)
   target_link_libraries(fsv_render PRIVATE fsvcore ${EGL_LIB})
 
-  add_executable(fsv_tests tests/tests.cpp host/egl_context.cpp)
+  # tests.cpp holds main(); the other test_*.cpp files register their tests with FSV_TEST.
+  file(GLOB FSV_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_*.cpp)
+  add_executable(fsv_tests tests/tests.cpp ${FSV_TEST_SOURCES} host/egl_context.cpp)
   target_link_libraries(fsv_tests PRIVATE fsvcore ${EGL_LIB})
 
   add_executable(fsv_bench host/bench.cpp)
@@ -84,7 +92,7 @@ else()
   # The JNI bridge built for the desktop JVM, used by the app's Robolectric tests.
   find_package(JNI)
   if(JNI_FOUND)
-    add_library(meshwise_jvm SHARED jni/jni_core.cpp host/jni_stubs.cpp)
+    add_library(meshwise_jvm SHARED ${FSV_JNI_SOURCES} host/jni_stubs.cpp)
     target_include_directories(meshwise_jvm PRIVATE ${JNI_INCLUDE_DIRS} host/stubs)
     target_link_libraries(meshwise_jvm PRIVATE fsvcore)
     set_target_properties(meshwise_jvm PROPERTIES OUTPUT_NAME meshwise)

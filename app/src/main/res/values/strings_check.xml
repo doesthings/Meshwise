@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Print > Check -->
+    <string name="check_tab">Check</string>
+    <string name="check_help">Checks this model against your printer, nozzle, material and layer height, and shows what could fail.</string>
+</resources>

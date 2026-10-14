@@ -259,7 +259,8 @@ fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect:
                     Text(
                         label(o),
                         color = if (sel) scheme.onPrimaryContainer else scheme.onSurface,
-                        style = MaterialTheme.typography.labelLarge,
+                        // Five or more options get a smaller label so words like "Estimate" fit a phone.
+                        style = if (n >= 5) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

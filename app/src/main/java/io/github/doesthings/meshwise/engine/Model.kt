@@ -112,7 +112,8 @@ data class ModelInfo(
     }
 }
 
-enum class ShadingMode(val id: Int) { Shaded(0), ThicknessGradient(1), ThicknessThreshold(2), Overhang(3), Normals(4) }
+/** Native shading modes. Deviation colours signed per-vertex scalars: |s| <= threshold neutral, blue to red at -/+scalarMax. */
+enum class ShadingMode(val id: Int) { Shaded(0), ThicknessGradient(1), ThicknessThreshold(2), Overhang(3), Normals(4), Deviation(5) }
 
 /** Mirrors fsv::RenderOptions. */
 data class RenderOptions(

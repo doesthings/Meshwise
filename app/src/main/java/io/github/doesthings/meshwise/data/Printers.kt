@@ -104,7 +104,15 @@ object Printers {
     /** The estimate's settings: the printer's slicer defaults with the user's choices and the filament's. */
     fun estimateSettings(s: SettingsValues, filament: Filament): EstimateSettings {
         val base = of(s)?.profile ?: generic
+        val k = s.nozzle.coerceIn(0.1f, 2f) / 0.4f  // the profiles are for a 0.4 mm nozzle
         return base.copy(
+            outerWidth = base.outerWidth * k,
+            innerWidth = base.innerWidth * k,
+            infillWidth = base.infillWidth * k,
+            solidWidth = base.solidWidth * k,
+            topWidth = base.topWidth * k,
+            firstLayerWidth = base.firstLayerWidth * k,
+            supportWidth = base.supportWidth * k,
             layerHeight = s.layerHeight,
             walls = s.walls.coerceIn(1, 10),
             infillDensity = s.infill.coerceIn(0f, 1f),
@@ -115,6 +123,9 @@ object Printers {
             maxFlow = minOf(base.maxFlow, filament.maxFlow),
         )
     }
+
+    /** Nozzle sizes offered in the printer settings (mm). */
+    val nozzles = listOf(0.2f, 0.4f, 0.6f, 0.8f)
 
     /** The chosen printer, or null when none is picked. */
     fun of(s: SettingsValues): Printer? = when (s.printer) {

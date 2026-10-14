@@ -26,7 +26,9 @@ struct PartGpu {
     float cap[4];
 };
 
-enum class ShadingMode : int { Shaded = 0, ThicknessGradient = 1, ThicknessThreshold = 2, Overhang = 3, Normals = 4 };
+// Deviation colours signed per-vertex scalars on a diverging map: |s| <= threshold neutral, then
+// blue (negative, material removed) to red (positive, added) at +-scalarMax.
+enum class ShadingMode : int { Shaded = 0, ThicknessGradient = 1, ThicknessThreshold = 2, Overhang = 3, Normals = 4, Deviation = 5 };
 
 constexpr int kCustomBackground = -1;
 

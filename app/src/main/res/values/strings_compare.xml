@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Analyze > Compare -->
+    <string name="compare_tab">Compare</string>
+    <string name="compare_help">Open another version of this model to line them up and see what changed.</string>
+</resources>

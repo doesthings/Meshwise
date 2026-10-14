@@ -93,6 +93,7 @@
     <string name="scope_selected">Selected</string>
     <string name="not_watertight_warning">The mesh has holes, so volume and weight are approximate.</string>
     <string name="print_estimate">Estimate</string>
+    <string name="nozzle">Nozzle</string>
     <string name="estimate_using">Usual slicer settings for the %1$s</string>
     <string name="estimate_no_printer">Generic printer settings. Pick your printer for a closer estimate.</string>
     <string name="estimate_layer_height">Layer height (mm)</string>
@@ -163,7 +164,8 @@
     <string name="analyze_title">Analysis</string>
     <string name="thickness">Thickness</string>
     <string name="overhang">Overhang</string>
-    <string name="mesh_check">Mesh check</string>
+    <string name="thickness_help">Casts a ray inward from every triangle to find how thick each wall is. Great for checking 3D prints.</string>
+    <string name="overhang_help">Red faces point down more steeply than the angle and will need supports when printed in this orientation.</string>
     <string name="thinnest_wall">Thinnest wall</string>
     <string name="gradient">Gradient</string>
     <string name="threshold">Threshold</string>

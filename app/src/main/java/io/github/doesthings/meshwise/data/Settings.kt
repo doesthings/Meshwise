@@ -91,6 +91,7 @@ data class SettingsValues(
     val infillPattern: Int = 1,      // InfillPattern ordinal
     val supports: Int = 0,           // Supports ordinal
     val filamentDiameter: Float = 1.75f,
+    val nozzle: Float = 0.4f,  // mm; line widths and printability limits scale with it
     // Updates
     val updateChecks: Int = UPDATES_DEFAULT,
     val lastUpdateCheck: Long = 0L,
@@ -102,7 +103,7 @@ data class SettingsValues(
     /** Everything a "reset settings" should restore, keeping answers the user gave elsewhere. */
     fun resetKeepingState(): SettingsValues = SettingsValues(
         density = density, infill = infill, walls = walls, pricePerKg = pricePerKg, layerHeight = layerHeight,
-        infillPattern = infillPattern, supports = supports, filamentDiameter = filamentDiameter,
+        infillPattern = infillPattern, supports = supports, filamentDiameter = filamentDiameter, nozzle = nozzle,
         updateChecks = updateChecks, lastUpdateCheck = lastUpdateCheck, skippedUpdate = skippedUpdate,
     )
 }
@@ -186,6 +187,7 @@ class Settings(context: Context) {
             infillPattern = p.int("infillPattern", d.infillPattern),
             supports = p.int("supports", d.supports),
             filamentDiameter = p.float("filamentDiameter", d.filamentDiameter),
+            nozzle = p.float("nozzle", d.nozzle),
             updateChecks = p.int("updateChecks", d.updateChecks),
             lastUpdateCheck = p.getLong("lastUpdateCheck", d.lastUpdateCheck),
             skippedUpdate = p.string("skippedUpdate", d.skippedUpdate),
@@ -248,6 +250,7 @@ class Settings(context: Context) {
             .putInt("infillPattern", v.infillPattern)
             .putInt("supports", v.supports)
             .putFloat("filamentDiameter", v.filamentDiameter)
+            .putFloat("nozzle", v.nozzle)
             .putInt("updateChecks", v.updateChecks)
             .putLong("lastUpdateCheck", v.lastUpdateCheck)
             .putString("skippedUpdate", v.skippedUpdate)

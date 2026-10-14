@@ -317,12 +317,16 @@ fun AnalyzePanel(vm: ViewerViewModel) {
     val tab by vm.analyzeTab.collectAsStateWithLifecycle()
     val th by vm.thickness.collectAsStateWithLifecycle()
     val oh by vm.overhang.collectAsStateWithLifecycle()
-    val check by vm.meshCheck.collectAsStateWithLifecycle()
     val s by vm.settings.collectAsStateWithLifecycle()
     val extra = LocalExtraColors.current
     val scheme = MaterialTheme.colorScheme
     val u = s.units
-    val tabLabels = listOf(stringResource(R.string.thickness), stringResource(R.string.overhang), stringResource(R.string.mesh_check))
+    val tabLabels = mapOf(
+        AnalyzeTab.Thickness to stringResource(R.string.thickness),
+        AnalyzeTab.Overhang to stringResource(R.string.overhang),
+        AnalyzeTab.Repair to stringResource(R.string.repair_tab),
+        AnalyzeTab.Compare to stringResource(R.string.compare_tab),
+    )
     val gradientLabel = stringResource(R.string.gradient)
     val thresholdLabel = stringResource(R.string.threshold)
     ToolPanel(
@@ -332,7 +336,7 @@ fun AnalyzePanel(vm: ViewerViewModel) {
             Spacer(Modifier.width(6.dp))
         },
     ) {
-        Segmented(AnalyzeTab.entries, tab, label = { tabLabels[it.ordinal] }, onSelect = vm::setAnalyzeTab)
+        Segmented(AnalyzeTab.entries, tab, label = { tabLabels.getValue(it) }, onSelect = vm::setAnalyzeTab)
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (tab) {
                 AnalyzeTab.Thickness -> {
@@ -344,7 +348,7 @@ fun AnalyzePanel(vm: ViewerViewModel) {
                         }
                         r == null -> {
                             Text(
-                                "Casts a ray inward from every triangle to find how thick each wall is. Great for checking 3D prints.",
+                                stringResource(R.string.thickness_help),
                                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
                             )
                             PillButton(stringResource(R.string.tool_analyze), icon = Icons.Rounded.Insights, selected = true) { vm.computeThickness() }
@@ -383,35 +387,12 @@ fun AnalyzePanel(vm: ViewerViewModel) {
                     val pct = if (oh.totalArea > 0) oh.overhangArea / oh.totalArea * 100 else 0.0
                     ValueRow(stringResource(R.string.overhang_area), "%s (%.1f%%)".format(Locale.US, Fmt.area(oh.overhangArea, u), pct), highlight = true)
                     Text(
-                        "Red faces point down more steeply than the angle and will need supports when printed in this orientation.",
+                        stringResource(R.string.overhang_help),
                         style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
                     )
                 }
-                AnalyzeTab.MeshCheck -> {
-                    val c = check
-                    if (c == null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Text(stringResource(R.string.analyzing))
-                        }
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                if (c.watertight) Icons.Rounded.CheckCircle else Icons.Rounded.Error, null,
-                                tint = if (c.watertight) Color(0xFF59CC4D) else scheme.error,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(if (c.watertight) R.string.watertight else R.string.not_watertight), style = MaterialTheme.typography.titleMedium)
-                        }
-                        ValueRow(stringResource(R.string.open_edges), c.openEdges.toString(), highlight = c.openEdges > 0)
-                        ValueRow(stringResource(R.string.non_manifold_edges), c.nonManifoldEdges.toString(), highlight = c.nonManifoldEdges > 0)
-                        ValueRow(stringResource(R.string.flipped_edges), c.flippedEdges.toString(), highlight = c.flippedEdges > 0)
-                        ValueRow(stringResource(R.string.degenerate_faces), (c.degenerateFaces + c.droppedFaces).toString())
-                        ValueRow(stringResource(R.string.shells), c.shells.toString())
-                        SwitchRow(stringResource(R.string.highlight_problems), vm.showProblems, vm::setShowProblems)
-                    }
-                }
+                AnalyzeTab.Repair -> RepairContent(vm)
+                AnalyzeTab.Compare -> CompareContent(vm)
             }
         }
     }
@@ -420,8 +401,8 @@ fun AnalyzePanel(vm: ViewerViewModel) {
 @Composable
 fun InfoPanel(vm: ViewerViewModel) {
     val model by vm.model.collectAsStateWithLifecycle()
-    val s by vm.settings.collectAsStateWithLifecycle()
     val check by vm.meshCheck.collectAsStateWithLifecycle()
+    val s by vm.settings.collectAsStateWithLifecycle()
     val info = model ?: return
     val u = s.units
     val b = info.bounds

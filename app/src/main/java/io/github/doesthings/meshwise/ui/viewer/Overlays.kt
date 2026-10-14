@@ -183,7 +183,7 @@ private fun DrawScope.drawBuildVolume(cam: CameraFrame, b: Bounds, p: Printer, c
 /** Colours of the first and second picked feature. */
 val FeatureColors = listOf(Color(0xFF3EE6C4), Color(0xFFFF7AB6))
 
-private fun DrawScope.drawSegments(cam: CameraFrame, seg: FloatArray, color: Color, width: Float, effect: PathEffect? = null) {
+internal fun DrawScope.drawSegments(cam: CameraFrame, seg: FloatArray, color: Color, width: Float, effect: PathEffect? = null) {
     val path = Path()
     var i = 0
     var count = 0
@@ -200,14 +200,14 @@ private fun DrawScope.drawSegments(cam: CameraFrame, seg: FloatArray, color: Col
     drawPath(path, color, style = Stroke(width, cap = StrokeCap.Round, pathEffect = effect))
 }
 
-private fun DrawScope.drawCross(o: Offset, color: Color) {
+internal fun DrawScope.drawCross(o: Offset, color: Color) {
     val r = 7.dp.toPx()
     drawLine(color, o + Offset(-r, 0f), o + Offset(r, 0f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
     drawLine(color, o + Offset(0f, -r), o + Offset(0f, r), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
 }
 
 /** Highlights a picked feature: its outline, plus centre and axis for round ones. */
-private fun DrawScope.drawFeature(cam: CameraFrame, f: MeasureFeature, color: Color) {
+internal fun DrawScope.drawFeature(cam: CameraFrame, f: MeasureFeature, color: Color) {
     if (f.outline.isNotEmpty()) {
         drawSegments(cam, f.outline, Color.Black.copy(alpha = 0.35f), 6.dp.toPx())
         drawSegments(cam, f.outline, color, 2.5.dp.toPx())
@@ -270,7 +270,7 @@ private fun DrawScope.drawHover(cam: CameraFrame, h: MeasureHover, label: String
     if (label != null) labelBox(measurer, label, c + Offset(0f, -r * 2.6f), Color.White)
 }
 
-private fun pixelsPerUnit(cam: CameraFrame, p: Vec3, dir: Vec3): Float {
+internal fun pixelsPerUnit(cam: CameraFrame, p: Vec3, dir: Vec3): Float {
     val a = cam.project(p) ?: return 0f
     val b = cam.project(p + dir) ?: return 0f
     return (b - a).getDistance()
@@ -344,14 +344,14 @@ private var band: Pair<Float, Float> = 0f to Float.MAX_VALUE
 
 private val labelStyle = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.SansSerif)
 
-private fun DrawScope.labelSize(measurer: TextMeasurer, text: String): Size {
+internal fun DrawScope.labelSize(measurer: TextMeasurer, text: String): Size {
     val layout = measurer.measure(text, labelStyle)
     val pad = 6.dp.toPx()
     return Size(layout.size.width + pad * 2, layout.size.height + pad)
 }
 
 /** Top-left of a label box centred at [at], clamped to the visible band. */
-private fun DrawScope.labelRect(measurer: TextMeasurer, text: String, at: Offset): androidx.compose.ui.geometry.Rect {
+internal fun DrawScope.labelRect(measurer: TextMeasurer, text: String, at: Offset): androidx.compose.ui.geometry.Rect {
     val sz = labelSize(measurer, text)
     val margin = 4.dp.toPx()
     val top = band.first + margin
@@ -361,7 +361,7 @@ private fun DrawScope.labelRect(measurer: TextMeasurer, text: String, at: Offset
     return androidx.compose.ui.geometry.Rect(Offset(x, y), sz)
 }
 
-private fun DrawScope.labelBox(measurer: TextMeasurer, text: String, at: Offset, border: Color, center: Boolean = true) {
+internal fun DrawScope.labelBox(measurer: TextMeasurer, text: String, at: Offset, border: Color, center: Boolean = true) {
     val layout = measurer.measure(text, labelStyle)
     val pad = 6.dp.toPx()
     val w = layout.size.width + pad * 2
@@ -398,7 +398,7 @@ private fun DrawScope.drawDimensions(cam: CameraFrame, b: Bounds, units: Units, 
     dim(Vec3(xNear, yFar, b.min.z), Vec3(xNear, yFar, b.max.z), b.size.z)
 }
 
-private fun DrawScope.drawDisc(cam: CameraFrame, p: Vec3, n: Vec3, color: Color) {
+internal fun DrawScope.drawDisc(cam: CameraFrame, p: Vec3, n: Vec3, color: Color) {
     val ppu = pixelsPerUnit(cam, p, cam.right).coerceAtLeast(1e-6f)
     val r = 15.dp.toPx() / ppu
     val u = (if (kotlin.math.abs(n.z) < 0.9f) n.cross(Vec3(0f, 0f, 1f)) else n.cross(Vec3(1f, 0f, 0f))).normalized()
@@ -469,7 +469,7 @@ private fun DrawScope.drawMeasure(cam: CameraFrame, st: MeasureState, units: Uni
 }
 
 /** Leader-line callouts pushed outwards from the model centre without overlapping. */
-private fun DrawScope.drawCallouts(cam: CameraFrame, items: List<Pair<Vec3, String>>, center: Vec3, color: Color, measurer: TextMeasurer) {
+internal fun DrawScope.drawCallouts(cam: CameraFrame, items: List<Pair<Vec3, String>>, center: Vec3, color: Color, measurer: TextMeasurer) {
     val c = cam.project(center) ?: return
     val placed = mutableListOf<androidx.compose.ui.geometry.Rect>()
     val gap = 6.dp.toPx()

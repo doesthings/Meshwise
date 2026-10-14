@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Analyze > Repair -->
+    <string name="repair_tab">Repair</string>
+</resources>

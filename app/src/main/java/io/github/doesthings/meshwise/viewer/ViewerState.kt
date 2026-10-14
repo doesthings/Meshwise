@@ -43,9 +43,9 @@ data class MeasureState(
 /** The precision cursor while the finger is held down in the measure tool. */
 data class MeasureHover(val x: Float, val y: Float, val feature: MeasureFeature?)
 
-enum class AnalyzeTab { Thickness, Overhang, MeshCheck }
+enum class AnalyzeTab { Thickness, Overhang, Repair, Compare }
 
-enum class PrintTab { Orient, Size, Printer, Estimate }
+enum class PrintTab { Orient, Size, Printer, Estimate, Check }
 
 /** Print prep: how the loaded model has been turned and scaled, and how it would print. */
 data class PrintState(

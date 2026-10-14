@@ -3,6 +3,7 @@
 #include <jni.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -14,87 +15,15 @@
 #include "print_estimate.h"
 #include "print_prep.h"
 #include "loaders.h"
-#include "jni_strings.h"
+#include "jni_common.h"
 
 using namespace fsv;
 
 #define FSV_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_io_github_doesthings_meshwise_engine_NativeLib_##name
 
+using namespace fsvjni;
+
 namespace {
-
-struct EngineHandle {
-    Engine engine;
-
-    // Written by analysis on a background thread, reset from the main thread.
-    std::shared_ptr<const Topology> topology() const {
-        std::lock_guard<std::mutex> lk(mu);
-        return topo;
-    }
-    void setTopology(std::shared_ptr<const Topology> t) {
-        std::lock_guard<std::mutex> lk(mu);
-        topo = std::move(t);
-    }
-    void setThickness(std::shared_ptr<const ThicknessResult> t) {
-        std::lock_guard<std::mutex> lk(mu);
-        thickness = std::move(t);
-    }
-    // The model as loaded; re-orienting and scaling always start from it.
-    std::shared_ptr<const Model> original() const {
-        std::lock_guard<std::mutex> lk(mu);
-        return orig;
-    }
-    void setOriginal(std::shared_ptr<const Model> m) {
-        std::lock_guard<std::mutex> lk(mu);
-        orig = std::move(m);
-    }
-
-private:
-    mutable std::mutex mu;
-    std::shared_ptr<const Topology> topo;
-    std::shared_ptr<const ThicknessResult> thickness;
-    std::shared_ptr<const Model> orig;
-};
-
-struct ModelHandle {
-    std::unique_ptr<Model> model;
-};
-
-EngineHandle* E(jlong h) { return reinterpret_cast<EngineHandle*>(h); }
-ModelHandle* M(jlong h) { return reinterpret_cast<ModelHandle*>(h); }
-
-std::string str(JNIEnv* env, jstring s) { return fsvjni::toUtf8(env, s); }
-jstring newString(JNIEnv* env, const std::string& s) { return fsvjni::newString(env, s); }
-
-void throwJava(JNIEnv* env, const char* cls, const std::string& msg) { fsvjni::throwJava(env, cls, msg); }
-
-// Wraps a Kotlin NativeProgress (fun onProgress(Float): Boolean).
-ProgressFn makeProgress(JNIEnv* env, jobject listener) {
-    if (!listener) return nullptr;
-    jclass cls = env->GetObjectClass(listener);
-    jmethodID mid = env->GetMethodID(cls, "onProgress", "(F)Z");
-    if (!mid) { env->ExceptionClear(); return nullptr; }
-    return [env, listener, mid](float f) -> bool {
-        jboolean keep = env->CallBooleanMethod(listener, mid, (jfloat)f);
-        if (env->ExceptionCheck()) { env->ExceptionClear(); return false; }
-        return keep == JNI_TRUE;
-    };
-}
-
-template <typename F>
-auto guarded(JNIEnv* env, F&& fn, decltype(fn()) fallback) -> decltype(fn()) {
-    try {
-        return fn();
-    } catch (const CancelledError&) {
-        throwJava(env, "java/util/concurrent/CancellationException", "Cancelled");
-    } catch (const std::bad_alloc&) {
-        throwJava(env, "java/io/IOException", "Not enough memory to open this model");
-    } catch (const std::exception& e) {
-        throwJava(env, "java/io/IOException", e.what());
-    } catch (...) {
-        throwJava(env, "java/io/IOException", "Unexpected error");
-    }
-    return fallback;
-}
 
 jlong loadWith(JNIEnv* env, const MappedFile& file, jstring name, jstring ext, jstring baseDir, jfloat crease,
                jboolean smooth, jobject progress) {
@@ -277,6 +206,7 @@ FSV_JNI(void, nativeSetModel)(JNIEnv*, jclass, jlong h, jlong m, jboolean resetV
     eh->setThickness(nullptr);
     if (!m) {
         eh->setOriginal(nullptr);
+        eh->setPristine(nullptr);
         eh->engine.setModel(nullptr, false);
         return;
     }
@@ -284,6 +214,7 @@ FSV_JNI(void, nativeSetModel)(JNIEnv*, jclass, jlong h, jlong m, jboolean resetV
     std::shared_ptr<const Model> sp(M(m)->model.release());
     delete M(m);
     eh->setOriginal(sp);
+    eh->setPristine(sp);
     eh->engine.setModel(sp, resetView == JNI_TRUE);
 }
 
@@ -467,6 +398,17 @@ FSV_JNI(jfloatArray, nativeComputeThickness)(JNIEnv* env, jclass, jlong h, jobje
     }, (jfloatArray) nullptr);
 }
 
+// Shows the last thickness result again after another view (the comparison heat map) used the
+// engine's per-vertex values. False when there is no result for the shown model.
+FSV_JNI(jboolean, nativeRestoreThickness)(JNIEnv*, jclass, jlong h) {
+    if (!h) return JNI_FALSE;
+    EngineHandle* eh = E(h);
+    auto res = eh->thicknessResult();
+    auto model = eh->engine.model();
+    if (!res || !model || res->perVertex.size() != model->vertexCount()) return JNI_FALSE;
+    return eh->engine.setScalars(std::shared_ptr<const std::vector<float>>(res, &res->perVertex), model.get()) ? JNI_TRUE : JNI_FALSE;
+}
+
 FSV_JNI(void, nativeClearScalars)(JNIEnv*, jclass, jlong h) {
     if (!h) return;
     E(h)->setThickness(nullptr);
@@ -598,6 +540,31 @@ FSV_JNI(jfloatArray, nativeMeasurePick)(JNIEnv* env, jclass, jlong h, jfloat x, 
 }
 
 // ---------------------------------------------------------------- part state
+
+// ---------------------------------------------------------------- overlay and highlight
+
+FSV_JNI(void, nativeClearOverlay)(JNIEnv*, jclass, jlong h) { if (h) E(h)->engine.clearOverlay(); }
+
+// Tints triangles of the shown model (global triangle indices); colour is ARGB.
+FSV_JNI(void, nativeSetHighlight)(JNIEnv* env, jclass, jlong h, jintArray triangles, jint argb) {
+    if (!h) return;
+    EngineHandle* eh = E(h);
+    auto model = eh->engine.model();
+    if (!model || !triangles) {
+        eh->engine.clearHighlight();
+        return;
+    }
+    const jsize n = env->GetArrayLength(triangles);
+    auto tris = std::make_shared<std::vector<uint32_t>>((size_t)n);
+    if (n > 0) env->GetIntArrayRegion(triangles, 0, n, reinterpret_cast<jint*>(tris->data()));
+    const uint32_t count = (uint32_t)model->triangleCount();
+    tris->erase(std::remove_if(tris->begin(), tris->end(), [&](uint32_t t) { return t >= count; }), tris->end());
+    eh->engine.setHighlight(tris, argbToRgba((uint32_t)argb), model.get());
+}
+
+FSV_JNI(void, nativeClearHighlight)(JNIEnv*, jclass, jlong h) { if (h) E(h)->engine.clearHighlight(); }
+
+FSV_JNI(void, nativeSetHideMain)(JNIEnv*, jclass, jlong h, jboolean hide) { if (h) E(h)->engine.setHideMain(hide == JNI_TRUE); }
 
 FSV_JNI(void, nativeSetPartColor)(JNIEnv*, jclass, jlong h, jint p, jint argb) { if (h) E(h)->engine.setPartColor(p, argbToRgba((uint32_t)argb)); }
 FSV_JNI(void, nativeSetPartVisible)(JNIEnv*, jclass, jlong h, jint p, jboolean v) { if (h) E(h)->engine.setPartVisible(p, v == JNI_TRUE); }

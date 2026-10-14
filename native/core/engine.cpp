@@ -1,5 +1,7 @@
 #include "engine.h"
 
+#include <algorithm>
+
 namespace fsv {
 
 namespace {
@@ -223,6 +225,8 @@ void Engine::setModel(std::shared_ptr<const Model> model, bool resetView) {
     adj_.reset();
     edges_.reset();
     scalars_.reset();
+    highlight_.reset();
+    highlightDirty_ = true;
     parts_.clear();
     explode_ = 0.f;
     if (model_) {
@@ -283,6 +287,62 @@ bool Engine::setScalars(std::shared_ptr<const std::vector<float>> scalars, const
     scalars_ = std::move(scalars);
     scalarsDirty_ = true;
     return true;
+}
+
+void Engine::setOverlay(std::shared_ptr<const Model> overlay, const float* affine, uint32_t rgba, int style,
+                        std::shared_ptr<const std::vector<float>> scalars) {
+    std::lock_guard<std::mutex> lk(mu_);
+    overlay_.model = std::move(overlay);
+    static const float kIdentity[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    std::copy(affine ? affine : kIdentity, (affine ? affine : kIdentity) + 12, overlay_.affine);
+    overlay_.rgba = rgba;
+    overlay_.style = style;
+    overlay_.scalars = std::move(scalars);
+    overlayDirty_ = true;
+    ++sceneVersion_;
+}
+
+void Engine::clearOverlay() {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!overlay_.model && !overlay_.scalars) return;
+    overlay_ = Overlay();
+    overlayDirty_ = true;
+    ++sceneVersion_;
+}
+
+bool Engine::hasOverlay() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return overlay_.model != nullptr;
+}
+
+bool Engine::setHighlight(std::shared_ptr<const std::vector<uint32_t>> triangles, uint32_t rgba, const Model* source) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (source && source != model_.get()) return false;
+    highlight_ = std::move(triangles);
+    highlightRgba_ = rgba;
+    highlightDirty_ = true;
+    ++sceneVersion_;
+    return true;
+}
+
+void Engine::clearHighlight() {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!highlight_) return;
+    highlight_.reset();
+    highlightDirty_ = true;
+    ++sceneVersion_;
+}
+
+void Engine::setHideMain(bool hide) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (hideMain_ == hide) return;
+    hideMain_ = hide;
+    ++sceneVersion_;
+}
+
+bool Engine::hideMain() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return hideMain_;
 }
 
 void Engine::orbit(float dx, float dy) { std::lock_guard<std::mutex> lk(mu_); camera_.orbit(dx, dy); }

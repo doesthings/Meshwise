@@ -144,6 +144,9 @@ fun ViewerScreen(vm: ViewerViewModel, active: Boolean) {
         }
         if (active) {
             OverlayLayer(vm)
+            RepairOverlay(vm)
+            CompareOverlay(vm)
+            CheckOverlay(vm)
             ViewerChrome(vm)
         }
     }

@@ -13,6 +13,9 @@ object NativeLib {
         System.loadLibrary("meshwise")
     }
 
+    /** Loads libmeshwise.so; the feature objects (RepairNative, CompareNative, CheckNative) call it first. */
+    fun ensureLoaded() = Unit
+
     // Engine lifecycle and GL thread.
     @JvmStatic external fun nativeCreate(): Long
     @JvmStatic external fun nativeDestroy(h: Long)
@@ -44,6 +47,7 @@ object NativeLib {
     @JvmStatic external fun nativeMeshCheck(h: Long): LongArray?
     @JvmStatic external fun nativeComputeThickness(h: Long, progress: NativeProgress?): FloatArray?
     @JvmStatic external fun nativeClearScalars(h: Long)
+    @JvmStatic external fun nativeRestoreThickness(h: Long): Boolean
     @JvmStatic external fun nativeOverhang(h: Long, angle: Float): DoubleArray?
     @JvmStatic external fun nativeCircle3(points: FloatArray): FloatArray?
 
@@ -88,6 +92,12 @@ object NativeLib {
     @JvmStatic external fun nativeSetPartOffset(h: Long, part: Int, x: Float, y: Float, z: Float)
     @JvmStatic external fun nativeGetPartOffset(h: Long, part: Int, out: FloatArray)
     @JvmStatic external fun nativeSetExplode(h: Long, factor: Float)
+
+    // Overlay model, triangle highlight and hiding the shown model (repair before/after, compare ghost).
+    @JvmStatic external fun nativeClearOverlay(h: Long)
+    @JvmStatic external fun nativeSetHighlight(h: Long, triangles: IntArray, argb: Int)
+    @JvmStatic external fun nativeClearHighlight(h: Long)
+    @JvmStatic external fun nativeSetHideMain(h: Long, hide: Boolean)
     @JvmStatic external fun nativeResetParts(h: Long)
 
     // Options and export.

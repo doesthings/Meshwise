@@ -44,7 +44,12 @@ class EngineReleaseTest {
         assertNull(e.meshCheck())
         assertNull(e.computeThickness(null))
         e.clearScalars()
+        assertFalse(e.restoreThickness())
         assertNull(e.overhang(45f))
+        e.clearOverlay()
+        e.setHighlight(intArrayOf(0, 1, 2), 0x80FF0000.toInt())
+        e.clearHighlight()
+        e.setHideMain(true)
 
         e.orbit(1f, 1f)
         e.pan(1f, 1f)

@@ -92,6 +92,9 @@ class Engine {
 
     fun clearScalars() = NativeLib.nativeClearScalars(handle)
 
+    /** Shows the last thickness result again (after the comparison heat map replaced it). */
+    fun restoreThickness(): Boolean = NativeLib.nativeRestoreThickness(handle)
+
     fun overhang(angle: Float): Pair<Double, Double>? = NativeLib.nativeOverhang(handle, angle)?.let { it[0] to it[1] }
 
     // ---- camera
@@ -162,6 +165,17 @@ class Engine {
     }
 
     fun setExplode(f: Float) = NativeLib.nativeSetExplode(handle, f)
+
+    // ---- overlay, highlight and hiding the shown model
+    /** Removes the second model drawn next to the shown one (repair "before", compare ghost). */
+    fun clearOverlay() = NativeLib.nativeClearOverlay(handle)
+
+    /** Tints these triangles of the shown model ([argb] with alpha) until [clearHighlight] or a new model. */
+    fun setHighlight(triangles: IntArray, argb: Int) = NativeLib.nativeSetHighlight(handle, triangles, argb)
+    fun clearHighlight() = NativeLib.nativeClearHighlight(handle)
+
+    /** Hides the shown model (the overlay, if any, stays visible). */
+    fun setHideMain(hide: Boolean) = NativeLib.nativeSetHideMain(handle, hide)
     fun resetParts() = NativeLib.nativeResetParts(handle)
 
     fun setOptions(o: RenderOptions) = NativeLib.nativeSetOptions(handle, o.ints(), o.floats())

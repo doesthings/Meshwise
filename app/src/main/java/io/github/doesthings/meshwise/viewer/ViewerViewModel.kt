@@ -78,7 +78,7 @@ interface GlHost {
 }
 
 class ViewerViewModel(application: Application) : AndroidViewModel(application) {
-    private val app = application as MeshwiseApp
+    internal val app = application as MeshwiseApp
     val engine = Engine()
     val settings: StateFlow<SettingsValues> = app.settings.values
     val recents = app.recents.items
@@ -98,16 +98,16 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
 
     // Model.
-    private val _model = MutableStateFlow<ModelInfo?>(null)
+    internal val _model = MutableStateFlow<ModelInfo?>(null)
     val model = _model.asStateFlow()
     var modelFormat: ModelFormat? = null
         private set
     private var currentSource: ModelSource? = null
     private var currentRecentId: String? = null
 
-    private val _parts = MutableStateFlow<List<PartState>>(emptyList())
+    internal val _parts = MutableStateFlow<List<PartState>>(emptyList())
     val parts = _parts.asStateFlow()
-    private val _selected = MutableStateFlow(-1)
+    internal val _selected = MutableStateFlow(-1)
     val selected = _selected.asStateFlow()
     private val _explode = MutableStateFlow(0f)
     val explode = _explode.asStateFlow()
@@ -116,16 +116,16 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     private val offsetUndo = ArrayDeque<OffsetEdit>()
 
     // Tools and options.
-    private val _tool = MutableStateFlow(Tool.None)
+    internal val _tool = MutableStateFlow(Tool.None)
     val tool = _tool.asStateFlow()
-    private val _options = MutableStateFlow(RenderOptions())
+    internal val _options = MutableStateFlow(RenderOptions())
     val options = _options.asStateFlow()
     private val _section = MutableStateFlow(SectionState())
     val section = _section.asStateFlow()
     private val _measure = MutableStateFlow(MeasureState())
     val measure = _measure.asStateFlow()
     private val _measureHover = MutableStateFlow<MeasureHover?>(null)
-    private val _print = MutableStateFlow(PrintState())
+    internal val _print = MutableStateFlow(PrintState())
     val print = _print.asStateFlow()
     val measureHover = _measureHover.asStateFlow()
     private val _showDimensions = MutableStateFlow(false)
@@ -134,15 +134,15 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     val paintColor = _paintColor.asStateFlow()
     private val _turntable = MutableStateFlow(false)
     val turntable = _turntable.asStateFlow()
-    private val _analyzeTab = MutableStateFlow(AnalyzeTab.Thickness)
+    internal val _analyzeTab = MutableStateFlow(AnalyzeTab.Thickness)
     val analyzeTab = _analyzeTab.asStateFlow()
-    private val _thickness = MutableStateFlow(ThicknessUi())
+    internal val _thickness = MutableStateFlow(ThicknessUi())
     val thickness = _thickness.asStateFlow()
-    private val _overhang = MutableStateFlow(OverhangUi())
+    internal val _overhang = MutableStateFlow(OverhangUi())
     val overhang = _overhang.asStateFlow()
-    private val _meshCheck = MutableStateFlow<MeshCheck?>(null)
+    internal val _meshCheck = MutableStateFlow<MeshCheck?>(null)
     val meshCheck = _meshCheck.asStateFlow()
-    private val _analysisReady = MutableStateFlow(false)
+    internal val _analysisReady = MutableStateFlow(false)
     val analysisReady = _analysisReady.asStateFlow()
     private var analysisJob: Job? = null
     private var thicknessJob: Job? = null
@@ -150,8 +150,14 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     // Camera frame for overlays (published from the GL thread).
     private val _camera = MutableStateFlow(CameraFrame.EMPTY)
     val camera = _camera.asStateFlow()
-    private val _sceneBounds = MutableStateFlow(io.github.doesthings.meshwise.engine.Bounds.EMPTY)
+    internal val _sceneBounds = MutableStateFlow(io.github.doesthings.meshwise.engine.Bounds.EMPTY)
     val sceneBounds = _sceneBounds.asStateFlow()
+
+    // Features with their own per-model state and jobs (see ModelFeature).
+    internal val repair = RepairManager(this)
+    internal val compare = CompareManager(this)
+    internal val check = CheckManager(this)
+    private val features: List<ModelFeature> = listOf(repair, compare, check)
 
     private var glHost: GlHost? = null
 
@@ -338,6 +344,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
             _screen.value == Screen.Settings -> closeSettings()
             _screen.value == Screen.Library -> _screen.value = Screen.Home
             _screen.value == Screen.Viewer && _manualExplode.value -> setManualExplode(false)
+            _screen.value == Screen.Viewer && features.any { it.onBack() } -> Unit
             _screen.value == Screen.Viewer && _tool.value != Tool.None -> selectTool(Tool.None)
             _screen.value == Screen.Viewer -> navigate(Screen.Home)
             else -> return false
@@ -419,6 +426,8 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     private fun installModel(loaded: LoadedModel, source: ModelSource, recentId: String?) {
         analysisJob?.cancel()
         thicknessJob?.cancel()
+        claimView(null)
+        scalarOwner = null
         val info = loaded.info
         val project = loaded.project
         engine.setModel(loaded.take(), project?.camera == null)
@@ -483,11 +492,13 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         requestRender()
 
         _print.value = PrintState(tab = _print.value.tab)
+        features.forEach { it.onModelInstalled() }
         startAnalysis()
+        features.forEach { it.onViewChanged() }
     }
 
     /** Background analysis (BVH for picking, topology for edges, checks and measuring). */
-    private fun startAnalysis() {
+    internal fun startAnalysis() {
         analysisJob?.cancel()
         analysisJob = viewModelScope.launch(Dispatchers.Default) {
             val job = coroutineContext[Job]
@@ -525,6 +536,9 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     fun closeModel() {
         analysisJob?.cancel()
         thicknessJob?.cancel()
+        claimView(null)
+        scalarOwner = null
+        features.forEach { it.onModelClosed() }
         engine.clearModel()
         _model.value = null
         _parts.value = emptyList()
@@ -599,7 +613,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         pushOptions()
     }
 
-    private fun pushOptions() {
+    internal fun pushOptions() {
         val sec = _section.value
         val o = _options.value.copy(sectionAxis = sec.axis, sectionValue = sec.value, sectionFlip = sec.flip, hatch = sec.hatch,
             sectionPlane = sec.showPlane, lineScale = density / 2f)
@@ -630,6 +644,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
             _measure.update { it.copy(points = emptyList(), features = emptyList()) }
             _measureHover.value = null
         }
+        features.forEach { it.onViewChanged() }
     }
 
     // ---- camera
@@ -679,6 +694,10 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     private val layFlatTaps: Boolean get() = _tool.value == Tool.Print && _print.value.tab == PrintTab.Orient
 
     fun onTap(x: Float, y: Float) {
+        if (features.any { it.onTap(x, y) }) {
+            requestRender()
+            return
+        }
         if (layFlatTaps) {
             // Lay flat: the tapped face (or the surface under the finger) goes down on the bed.
             val f = engine.measurePick(x, y, snapPx) ?: return
@@ -723,7 +742,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     // ---- parts
-    private fun pushPart(i: Int, s: PartState) {
+    internal fun pushPart(i: Int, s: PartState) {
         if (s.useVertexColors) engine.setPartVertexColors(i, true) else engine.setPartColor(i, s.color)
         engine.setPartVisible(i, s.visible)
         engine.setPartMaterial(i, s.material)
@@ -1000,23 +1019,28 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         _analyzeTab.value = t
         applyAnalyzeMode()
         if (t == AnalyzeTab.Overhang) computeOverhang()
+        features.forEach { it.onViewChanged() }
     }
 
-    private fun applyAnalyzeMode() {
+    internal fun applyAnalyzeMode() {
         val th = _thickness.value
-        val mode = when (_analyzeTab.value) {
+        val tab = _analyzeTab.value
+        val mode = when (tab) {
             AnalyzeTab.Thickness -> if (th.result == null) ShadingMode.Shaded else if (th.threshold) ShadingMode.ThicknessThreshold else ShadingMode.ThicknessGradient
             AnalyzeTab.Overhang -> ShadingMode.Overhang
-            AnalyzeTab.MeshCheck -> ShadingMode.Shaded
+            AnalyzeTab.Repair -> ShadingMode.Shaded
+            AnalyzeTab.Compare -> ShadingMode.Shaded
         }
         val res = th.result
+        if (tab == AnalyzeTab.Thickness && res != null) claimScalars(THICKNESS_SCALARS) { engine.restoreThickness() }
         updateOptions {
-            it.copy(
+            val o = it.copy(
                 mode = mode,
-                openEdges = _analyzeTab.value == AnalyzeTab.MeshCheck && showProblems,
+                openEdges = tab == AnalyzeTab.Repair && showProblems,
                 scalarMin = res?.p05 ?: 0f, scalarMax = res?.p95 ?: 1f, threshold = th.thresholdValue,
                 overhangAngle = _overhang.value.angle,
             )
+            if (tab == AnalyzeTab.Compare) compare.shading(o) else o
         }
     }
 
@@ -1042,6 +1066,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                     // Publish the result and switch the shading together, so nobody sees the
                     // result with the old shading mode.
                     withContext(Dispatchers.Main) {
+                        scalarOwner = THICKNESS_SCALARS
                         _thickness.update {
                             it.copy(computing = false, result = r, thresholdValue = if (it.result == null) defaultThreshold(r.min) else it.thresholdValue)
                         }
@@ -1093,6 +1118,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     fun setPrintTab(t: PrintTab) {
         _print.update { it.copy(tab = t) }
         if (t == PrintTab.Orient) refreshPrintStats()
+        features.forEach { it.onViewChanged() }
     }
 
     /** Turns the model so that the surface with outward normal [normal] lies on the bed. */
@@ -1210,7 +1236,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
 
     private var printStatsJob: Job? = null
 
-    private fun refreshPrintStats() {
+    internal fun refreshPrintStats() {
         printStatsJob?.cancel()
         printStatsJob = viewModelScope.launch {
             val s = withContext(Dispatchers.Default) { engine.orientationStats(Vec3(0f, 0f, -1f), _overhang.value.angle) }
@@ -1222,7 +1248,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
      * Shows the model as loaded transformed by [target]. The geometry is rebuilt from the
      * original (so repeated turns never drift), then measuring and analysis start over.
      */
-    private fun applyTransform(target: Affine, record: Boolean, placeOnBed: Boolean, popUndo: Boolean = false) {
+    internal fun applyTransform(target: Affine, record: Boolean, placeOnBed: Boolean, popUndo: Boolean = false, fit: Boolean = true) {
         val before = _print.value
         if (before.busy || _model.value == null) return
         _print.update { it.copy(busy = true) }
@@ -1257,7 +1283,8 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
             _section.update { it.copy(value = info.bounds.center[it.axis]) }
             pushOptions()
             _sceneBounds.value = engine.sceneBounds()
-            engine.fitView(true)
+            if (fit) engine.fitView(true)
+            scalarOwner = null
             startAnalysis()
             if (_analyzeTab.value == AnalyzeTab.Overhang) computeOverhang()
             val final = Affine.translation(off) * target
@@ -1273,6 +1300,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                     suggestions = emptyList(),
                 )
             }
+            features.forEach { it.onModelChanged() }
             refreshPrintStats()
             requestRender()
         }
@@ -1478,7 +1506,34 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun emit(msg: String) {
+    // ------------------------------------------------------------------ shared view slots
+
+    // The feature that owns the overlay model, the highlight and hiding the shown model.
+    private var viewOwner: ModelFeature? = null
+
+    /** Gives the overlay, highlight and hidden-model state to [f] (null: nobody), clearing what the previous owner showed. */
+    internal fun claimView(f: ModelFeature?) {
+        if (viewOwner === f) return
+        engine.clearOverlay()
+        engine.clearHighlight()
+        engine.setHideMain(false)
+        viewOwner = f
+        requestRender()
+    }
+
+    internal fun ownsView(f: ModelFeature) = viewOwner === f
+
+    // Whose per-vertex values the engine holds (thickness, the comparison heat map, ...). The
+    // engine drops them when the model changes, so this resets then too.
+    private var scalarOwner: Any? = null
+
+    /** Runs [upload] to put [owner]'s per-vertex values into the engine unless they are already there. */
+    internal fun claimScalars(owner: Any, upload: () -> Boolean) {
+        if (scalarOwner === owner) return
+        if (upload()) scalarOwner = owner
+    }
+
+    internal fun emit(msg: String) {
         _events.tryEmit(UiEvent.Message(msg))
     }
 
@@ -1486,7 +1541,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         loadJob?.cancel()
         // Analysis runs native code on the engine from background threads: let it stop (it
         // checks for cancellation regularly) before the engine is freed.
-        val running = listOfNotNull(analysisJob, thicknessJob, overhangJob).onEach { it.cancel() }
+        val running = (listOfNotNull(analysisJob, thicknessJob, overhangJob) + features.flatMap { it.jobs() }).onEach { it.cancel() }
         val e = engine
         kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
             running.joinAll()
@@ -1498,6 +1553,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
 
     companion object {
         private const val TAG = "Meshwise"
+        private val THICKNESS_SCALARS = Any()
         const val TURNTABLE_RAD_PER_SEC = 0.6f
         const val DOUBLE_TAP_FIT = 1
         const val DOUBLE_TAP_NONE = 2

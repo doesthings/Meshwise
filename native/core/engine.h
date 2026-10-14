@@ -69,6 +69,26 @@ public:
                         const Model* source = nullptr);
     bool setScalars(std::shared_ptr<const std::vector<float>> scalars, const Model* source = nullptr);
 
+    // A second model drawn with the scene without becoming part of it: the other version
+    // when comparing, or the model before a repair. `affine` (row-major 3x4, nullptr for
+    // identity) places it in the shown model's space. Style kOverlayGhost draws it see-through
+    // in `rgba`; kOverlaySolid draws it opaque in `rgba` with back faces tinted, so flipped
+    // faces stand out. `scalars` (optional, one per overlay render vertex) colours it like the
+    // Deviation mode instead. Not part of picking, bounds or thumbnails. Kept across setModel.
+    enum OverlayStyle : int { kOverlayGhost = 0, kOverlaySolid = 1 };
+    void setOverlay(std::shared_ptr<const Model> overlay, const float* affine, uint32_t rgba, int style,
+                    std::shared_ptr<const std::vector<float>> scalars = nullptr);
+    void clearOverlay();
+    bool hasOverlay() const;
+    // Tints these triangles of the shown model (global triangle indices), e.g. the faces a
+    // repair added or turned. Dropped (false) if `source` is no longer the shown model; setModel
+    // clears it.
+    bool setHighlight(std::shared_ptr<const std::vector<uint32_t>> triangles, uint32_t rgba, const Model* source = nullptr);
+    void clearHighlight();
+    // Hides the shown model (surfaces, lines, shadow) while an overlay stands in for it.
+    void setHideMain(bool hide);
+    bool hideMain() const;
+
     // Camera.
     void orbit(float dx, float dy);
     void pan(float dx, float dy);
@@ -154,6 +174,18 @@ private:
     std::shared_ptr<const TriangleAdjacency> adj_;
     std::shared_ptr<const EdgeGraph> edges_;
     std::shared_ptr<const std::vector<float>> scalars_;
+    // Overlay, highlight and hide-main state (see setOverlay); uploaded in syncGpu.
+    struct Overlay {
+        std::shared_ptr<const Model> model;
+        float affine[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+        uint32_t rgba = 0x80FFFFFFu;
+        int style = kOverlayGhost;
+        std::shared_ptr<const std::vector<float>> scalars;
+    } overlay_;
+    std::shared_ptr<const std::vector<uint32_t>> highlight_;
+    uint32_t highlightRgba_ = 0x9933CC66u;
+    bool hideMain_ = false;
+    bool overlayDirty_ = false, highlightDirty_ = false;
     std::vector<PartState> parts_;
     float explode_ = 0.f;
     RenderOptions options_;

@@ -71,6 +71,7 @@ fun PrintPanel(vm: ViewerViewModel) {
         PrintTab.Size to stringResource(R.string.print_size),
         PrintTab.Printer to stringResource(R.string.print_printer),
         PrintTab.Estimate to stringResource(R.string.print_estimate),
+        PrintTab.Check to stringResource(R.string.check_tab),
     )
     ToolPanel(
         stringResource(R.string.tool_print), Icons.Rounded.Print, onClose = { vm.selectTool(Tool.None) },
@@ -88,12 +89,14 @@ fun PrintPanel(vm: ViewerViewModel) {
         Segmented(PrintTab.entries, st.tab, label = { tabLabels.getValue(it) }, onSelect = vm::setPrintTab)
         if (st.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (st.tab == PrintTab.Estimate) EstimateSummary(vm)
+        if (st.tab == PrintTab.Check) CheckSummary(vm)
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (st.tab) {
                 PrintTab.Orient -> OrientContent(vm)
                 PrintTab.Size -> SizeContent(vm)
                 PrintTab.Printer -> PrinterContent(vm)
                 PrintTab.Estimate -> EstimateContent(vm)
+                PrintTab.Check -> CheckContent(vm)
             }
         }
     }
@@ -250,6 +253,15 @@ private fun PrinterContent(vm: ViewerViewModel) {
             NumberField(s.bedZ, { v -> vm.updateSettings { it.copy(bedZ = v.coerceIn(10f, 2000f)) } }, digits = 0, modifier = Modifier.weight(1f), width = Dp.Unspecified)
             Text("mm", style = MaterialTheme.typography.labelLarge)
         }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.nozzle), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Segmented(
+            Printers.nozzles, Printers.nozzles.minBy { kotlin.math.abs(it - s.nozzle) },
+            label = { "%.1f".format(Locale.US, it) },
+            onSelect = { n -> vm.updateSettings { it.copy(nozzle = n) } },
+            modifier = Modifier.width(200.dp),
+        )
     }
     if (printer != null) {
         val sz = info.bounds.size
