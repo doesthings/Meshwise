@@ -620,5 +620,19 @@ FSV_TEST("render: overlay and highlight uploads of a large model (timing)") {
     std::printf("  1M-triangle overlay (64x64 frames): upload + frame %.0f ms, highlight of every triangle + frame %.0f ms, "
                 "restyle + values + frame %.0f ms, plain frame %.0f ms\n",
                 ms(t0, t1), ms(t1, t2), ms(t2, t3), ms(t3, t4));
+    // A phone-sized frame: the 1M-triangle ghost (two passes) plus its highlight, against none.
+    e.onSurfaceChanged(1080, 1920);
+    e.setOverlay(big, kIdentity, 0x80FFFFFFu, Engine::kOverlayGhost);
+    CHECK(e.snapshot(1080, 1920, false, px));  // warm up
+    auto t5 = std::chrono::steady_clock::now();
+    CHECK(e.snapshot(1080, 1920, false, px));
+    auto t6 = std::chrono::steady_clock::now();
+    e.clearOverlay();
+    CHECK(e.snapshot(1080, 1920, false, px));
+    auto t7 = std::chrono::steady_clock::now();
+    CHECK(e.snapshot(1080, 1920, false, px));
+    auto t8 = std::chrono::steady_clock::now();
+    std::printf("  1080x1920 offscreen frame with readback: %.0f ms with the ghost and highlight, %.0f ms without\n",
+                ms(t5, t6), ms(t7, t8));
     CHECK(noGlError());
 }
