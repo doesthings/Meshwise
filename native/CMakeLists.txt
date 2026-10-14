@@ -88,6 +88,12 @@ else()
   target_link_libraries(fsv_bench PRIVATE fsvcore)
   add_executable(fsv_estimate host/estimate_main.cpp)
   target_link_libraries(fsv_estimate PRIVATE fsvcore)
+  add_executable(fsv_repair host/repair_main.cpp)
+  target_link_libraries(fsv_repair PRIVATE fsvcore)
+  add_executable(fsv_compare host/compare_main.cpp)
+  target_link_libraries(fsv_compare PRIVATE fsvcore)
+  add_executable(fsv_check host/check_main.cpp)
+  target_link_libraries(fsv_check PRIVATE fsvcore)
 
   # The JNI bridge built for the desktop JVM, used by the app's Robolectric tests.
   find_package(JNI)

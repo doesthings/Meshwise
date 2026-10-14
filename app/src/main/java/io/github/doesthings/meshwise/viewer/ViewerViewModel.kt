@@ -1533,6 +1533,11 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         if (upload()) scalarOwner = owner
     }
 
+    /** Forgets that [owner]'s values are in the engine, so the next [claimScalars] uploads them again (after a new result). */
+    internal fun dropScalars(owner: Any) {
+        if (scalarOwner === owner) scalarOwner = null
+    }
+
     internal fun emit(msg: String) {
         _events.tryEmit(UiEvent.Message(msg))
     }
