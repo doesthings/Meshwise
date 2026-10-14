@@ -28,7 +28,20 @@ layout(location = 2) in vec4 aColor;
 layout(location = 3) in uint aPart;
 layout(location = 4) in float aScalar;
 uniform mat4 uViewProj;
-uniform int uPass;  // 0 = opaque parts, 1 = ghosted parts
+uniform int uPass;  // 0 = opaque parts, 1 = ghosted parts, 2 = every visible part (highlight)
+// The overlay model has no part state: uModel places it, uOvColor (sRGB + alpha) and
+// uOvMaterial (roughness, metalness, flags, clearcoat) style it.
+uniform int uOverlay;
+uniform mat4 uModel;
+uniform mat3 uNormalMat;
+uniform vec4 uOvColor;
+uniform vec4 uOvMaterial;
+// Depth bias along the view ray, in world units: max(x, y * view depth), times z (+1 pushes
+// away from the camera, -1 pulls towards it, 0 = none).
+uniform vec3 uBias;
+uniform vec3 uCamPos;
+uniform vec3 uCamForward;
+uniform int uOrtho;
 )" FSV_PART_LOOKUP R"(
 out vec3 vWorldPos;
 out vec3 vNormal;
@@ -40,25 +53,39 @@ flat out vec3 vCapColor;
 vec3 toLinear(vec3 c) { return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }
 
 void main() {
-  vec4 t1 = partTexel(aPart, 1);
-  int flags = int(t1.w + 0.5);
-  bool ghost = (flags & 16) != 0;
-  if ((flags & 1) == 0 || (uPass == 0 && ghost) || (uPass == 1 && !ghost)) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    return;
+  vec3 wp;
+  if (uOverlay == 1) {
+    wp = (uModel * vec4(aPos, 1.0)).xyz;
+    vNormal = uNormalMat * aNormal.xyz;
+    vColor = vec4(toLinear(uOvColor.rgb), uOvColor.a);
+    vMaterial = uOvMaterial;
+    vCapColor = toLinear(uOvColor.rgb + (1.0 - uOvColor.rgb) * 0.3);
+  } else {
+    vec4 t1 = partTexel(aPart, 1);
+    int flags = int(t1.w + 0.5);
+    bool ghost = (flags & 16) != 0;
+    if ((flags & 1) == 0 || (uPass == 0 && ghost) || (uPass == 1 && !ghost)) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+    vec4 t0 = partTexel(aPart, 0);
+    vec4 t2 = partTexel(aPart, 2);
+    vec4 t3 = partTexel(aPart, 3);
+    wp = aPos + t1.xyz;
+    vNormal = aNormal.xyz;
+    vec4 c = (flags & 4) != 0 ? aColor : t0;
+    vColor = vec4(toLinear(c.rgb), c.a);
+    vMaterial = vec4(t2.x, t2.y, float(flags), t2.z);
+    vCapColor = toLinear(t3.rgb);
   }
-  vec4 t0 = partTexel(aPart, 0);
-  vec4 t2 = partTexel(aPart, 2);
-  vec4 t3 = partTexel(aPart, 3);
-  vec3 wp = aPos + t1.xyz;
   vWorldPos = wp;
-  vNormal = aNormal.xyz;
-  vec4 c = (flags & 4) != 0 ? aColor : t0;
-  vColor = vec4(toLinear(c.rgb), c.a);
   vScalar = aScalar;
-  vMaterial = vec4(t2.x, t2.y, float(flags), t2.z);
-  vCapColor = toLinear(t3.rgb);
-  gl_Position = uViewProj * vec4(wp, 1.0);
+  vec3 p = wp;
+  if (uBias.z != 0.0) {
+    vec3 away = uOrtho == 1 ? uCamForward : normalize(wp - uCamPos);
+    p += away * (uBias.z * max(uBias.x, uBias.y * dot(wp - uCamPos, uCamForward)));
+  }
+  gl_Position = uViewProj * vec4(p, 1.0);
 }
 )";
 
@@ -83,8 +110,8 @@ uniform vec3 uSkyColor;
 uniform vec3 uGroundColor;
 uniform float uEnvStrength;
 uniform float uExposure;
-uniform int uMode;          // 0 shaded, 1 thickness gradient, 2 thickness threshold, 3 overhang, 4 normals
-uniform vec4 uScalarRange;  // min, max, threshold, unused
+uniform int uMode;          // 0 shaded, 1 thickness gradient, 2 thickness threshold, 3 overhang, 4 normals, 5 deviation
+uniform vec4 uScalarRange;  // min, max, threshold, unused (deviation: max = range, threshold = tolerance)
 uniform float uOverhangSin;
 uniform float uBedZ;
 uniform vec3 uSelectColor;
@@ -93,6 +120,9 @@ uniform vec4 uClipPlane;
 uniform float uHatchSpacing;
 uniform int uHatch;
 uniform int uCapPass;
+uniform int uDraw;   // 0 the shown model, 1 overlay ghost, 2 solid overlay, 3 triangle highlight
+uniform vec4 uTint;  // highlight colour (sRGB) and alpha; ghost alpha in .a
+uniform vec4 uOvColor;  // overlay colour (sRGB)
 out vec4 fragColor;
 
 const float PI = 3.14159265;
@@ -157,6 +187,20 @@ vec3 thicknessColor(float t) {
 }
 
 vec3 toLin(vec3 c) { return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }
+
+// Signed deviation s (sRGB): neutral within the tolerance t, then near -> far between t and the
+// range m, a darker shade beyond m. Positive = red (material added), negative = blue (missing).
+// The DEV_* colours are defined by the renderer from renderer.h.
+vec3 deviationColor(float s) {
+  float t = max(uScalarRange.z, 0.0);
+  float m = uScalarRange.y;
+  float a = abs(s);
+  if (!(a > t)) return DEV_NEUTRAL;  // also NaN
+  bool added = s > 0.0;
+  if (a > m) return added ? DEV_ADD_BEYOND : DEV_MISS_BEYOND;
+  float k = clamp((a - t) / max(m - t, 1e-12), 0.0, 1.0);
+  return added ? mix(DEV_ADD_NEAR, DEV_ADD_FAR, k) : mix(DEV_MISS_NEAR, DEV_MISS_FAR, k);
+}
 
 vec3 shade(vec3 N, vec3 V, vec3 base, float rough, float metal, float clearcoat) {
   float a = max(rough * rough, 0.0025);
@@ -226,6 +270,23 @@ void main() {
 #endif
   vec3 N = normalize(vNormal);
   if (!gl_FrontFacing) N = -N;
+  if (uDraw == 3) {
+    // Highlight: its colour stays recognisable (it means something), only darkened away from
+    // the key light; blended over its owner, whose own shading keeps the shape readable.
+    float k = 0.6 + 0.4 * max(dot(N, uLightDir[0]), 0.0);
+    fragColor = vec4(uTint.rgb * k * uTint.a, uTint.a);
+    return;
+  }
+  if (uDraw == 1) {
+    // Overlay ghost: its own colour (or the deviation colour) with gentle shading, more opaque
+    // towards the outline (fresnel), so it reads over the model and on light or dark backgrounds.
+    float rim = pow(1.0 - max(dot(N, V), 0.0), 2.0);
+    float k = 0.62 + 0.38 * max(dot(N, uLightDir[0]), 0.0);
+    vec3 c = (uMode == 5 ? deviationColor(vScalar) : uOvColor.rgb) * k;
+    float alpha = uTint.a * (0.5 + 0.5 * rim);
+    fragColor = vec4(c * alpha, alpha);
+    return;
+  }
   vec3 base = vColor.rgb;
   float rough = vMaterial.x;
   float metal = vMaterial.y;
@@ -248,13 +309,22 @@ void main() {
   } else if (uMode == 4) {
     base = toLin(N * 0.5 + 0.5);
     metal = 0.0;
+  } else if (uMode == 5) {
+    base = toLin(deviationColor(vScalar));
+    rough = 0.55; metal = 0.0; clearcoat = 0.0;
+  }
+  if (uDraw == 2 && !gl_FrontFacing && uMode != 5) {
+    // Solid overlay seen from behind: faces wound inside out, or the inside through a hole.
+    base = mix(base, toLin(vec3(0.86, 0.30, 0.32)), 0.7);
   }
   vec3 col = shade(N, V, base, rough, metal, clearcoat);
-  if ((flags & 2) != 0) {
-    float fres = pow(1.0 - max(dot(N, V), 0.0), 2.0);
-    col = mix(col, uSelectColor * 0.9, 0.28) + uSelectColor * fres * 0.9;
+  if (uDraw == 0) {
+    if ((flags & 2) != 0) {
+      float fres = pow(1.0 - max(dot(N, V), 0.0), 2.0);
+      col = mix(col, uSelectColor * 0.9, 0.28) + uSelectColor * fres * 0.9;
+    }
+    if ((flags & 8) != 0) col += uSelectColor * 0.25;
   }
-  if ((flags & 8) != 0) col += uSelectColor * 0.25;
   vec3 outc = toSrgb(tonemap(col));
   if (uPass == 1) {
     float fres = pow(1.0 - max(dot(N, V), 0.0), 1.5);
@@ -272,8 +342,14 @@ precision highp int;
 layout(location = 0) in vec3 aPos;
 layout(location = 3) in uint aPart;
 uniform mat4 uViewProj;
+uniform int uOverlay;  // 1: the overlay model, placed by uModel (no part state)
+uniform mat4 uModel;
 )" FSV_PART_LOOKUP R"(
 void main() {
+  if (uOverlay == 1) {
+    gl_Position = uViewProj * (uModel * vec4(aPos, 1.0));
+    return;
+  }
   vec4 t1 = partTexel(aPart, 1);
   int flags = int(t1.w + 0.5);
   if ((flags & 1) == 0 || (flags & 16) != 0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
