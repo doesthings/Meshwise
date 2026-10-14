@@ -71,14 +71,16 @@ public:
 
     // A second model drawn with the scene without becoming part of it: the other version
     // when comparing, or the model before a repair. `affine` (row-major 3x4, nullptr for
-    // identity) places it in the shown model's space. Style kOverlayGhost draws it see-through
-    // in `rgba` (alpha clamped to 0.15-0.85), showing where it sticks out of the shown model;
-    // where the two coincide, the shown model wins. kOverlaySolid
-    // draws it opaque in `rgba` with back faces tinted, so flipped faces stand out, and casts the
-    // shadow while the shown model is hidden. `scalars` (optional, one per overlay render
-    // vertex) colour it with the Deviation map instead while that mode is on. Not part of
-    // picking, bounds or thumbnails. Kept across setModel. Calling it again with the same model
-    // (e.g. a new style or affine) does not upload the model again.
+    // identity; not finite = identity) places it in the shown model's space.
+    // - kOverlayGhost: see-through in `rgba` (alpha clamped to 0.15-0.85), showing where it
+    //   sticks out of the shown model; where the two coincide, the shown model wins.
+    // - kOverlaySolid: opaque in `rgba`, lit like the model, with faces seen from behind tinted
+    //   red so flipped faces stand out; it casts the shadow while the shown model is hidden.
+    //   The section cut applies to it without caps.
+    // `scalars` (optional, one per overlay render vertex) colour it with the Deviation map
+    // instead while that mode is on. Not part of picking, bounds or thumbnails. Kept across
+    // setModel. Calling it again with the same model (a new style, affine or values) does not
+    // upload the model again; a null model clears it.
     enum OverlayStyle : int { kOverlayGhost = 0, kOverlaySolid = 1 };
     void setOverlay(std::shared_ptr<const Model> overlay, const float* affine, uint32_t rgba, int style,
                     std::shared_ptr<const std::vector<float>> scalars = nullptr);

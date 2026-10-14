@@ -619,7 +619,7 @@ void Renderer::drawSolidOverlay(const FrameParams& f, const RenderOptions& o, fl
 }
 
 // The overlay as a see-through ghost: back faces, then front faces (culled passes keep the
-// blending in order), with a brighter rim so its outline reads. It is depth-tested against the
+// blending in order), more opaque towards its outline (fresnel). It is depth-tested against the
 // shown model, so it shows where it sticks out of it; where the two coincide, a small depth
 // bias lets the shown model win (no z-fighting between two copies of the same surface).
 void Renderer::drawGhostOverlay(const FrameParams& f, const RenderOptions& o, bool mainShown) {
@@ -648,7 +648,7 @@ void Renderer::drawGhostOverlay(const FrameParams& f, const RenderOptions& o, bo
 }
 
 // Tints the highlighted triangles over their owner (drawn already): depth-tested against it,
-// pulled slightly forward, blended with the highlight colour lit like a surface.
+// pulled slightly forward, blended in the highlight colour with a little shading.
 void Renderer::drawHighlight(const FrameParams& f, const RenderOptions& o, bool onOverlay, float bias) {
     const uint32_t c = f.extras.highlightRgba;
     MeshDraw d;

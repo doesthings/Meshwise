@@ -329,6 +329,8 @@ int main(int argc, char** argv) {
             opt.threshold = devThreshold;
             opt.scalarMin = -devRange;
             opt.scalarMax = devRange;
+            if (scalarsPath.empty() && overlayScalarsPath.empty())
+                std::fprintf(stderr, "note: --mode deviation without --scalars or --overlay-scalars draws plain shading\n");
         }
     }
     if (overlay) {
