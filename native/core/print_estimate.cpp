@@ -136,6 +136,7 @@ double gyroidSecondsPerMm(double v, double a, double jerk, double curvatureScale
 struct Seg {
     float ax, ay, bx, by;
     float slope;      // how far the surface leans out over the layer below, per mm of height
+    uint32_t tri;     // the model triangle it was cut from
     uint64_t ka, kb;  // mesh edges the end points lie on (for joining segments into loops)
 };
 
@@ -143,6 +144,7 @@ struct Loop {
     std::vector<V2> pts;
     std::vector<float> slope;     // per segment (pts[i] -> pts[i+1])
     double length = 0, area = 0;  // signed area: > 0 outer contour, < 0 hole
+    bool closed = true;           // false: an open chain (a crack in the mesh) closed as if it met
 };
 
 // Grid covering the model (plus a margin) with square cells of size `c`.
@@ -164,6 +166,7 @@ struct Layer {
     std::vector<uint8_t> inside;
     std::vector<Seg> segs;
     std::vector<Loop> loops;
+    std::vector<int32_t> segLoop;  // per segment, its loop in `loops` (-1: dropped); only with a report
     Box box;
 };
 
@@ -258,6 +261,7 @@ void simplifyLoop(Loop& lp, double tol) {
     Loop out;
     out.length = lp.length;
     out.area = lp.area;
+    out.closed = lp.closed;
     double slopeSum = 0, lenSum = 0;
     for (size_t i = 0; i < n; ++i) {
         const V2& a = lp.pts[i];
@@ -277,9 +281,235 @@ void simplifyLoop(Loop& lp, double tol) {
 // Line directions on the grid: along X, along Y and the two diagonals.
 enum Dir { kAlongX = 0, kAlongY = 1, kDiagUp = 2, kDiagDown = 3 };
 
+// Convex hull (Andrew's monotone chain), counter-clockwise, with the first point repeated at
+// the end; empty for fewer than three points.
+std::vector<V2> convexHull(std::vector<V2> pts) {
+    if (pts.size() < 3) return {};
+    std::sort(pts.begin(), pts.end(), [](const V2& a, const V2& b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
+    std::vector<V2> hull(2 * pts.size());
+    size_t kk = 0;
+    auto crossz = [](const V2& o, const V2& a, const V2& b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); };
+    for (size_t i = 0; i < pts.size(); ++i) {
+        while (kk >= 2 && crossz(hull[kk - 2], hull[kk - 1], pts[i]) <= 0) --kk;
+        hull[kk++] = pts[i];
+    }
+    for (size_t i = pts.size() - 1, t = kk + 1; i-- > 0;) {
+        while (kk >= t && crossz(hull[kk - 2], hull[kk - 1], pts[i]) <= 0) --kk;
+        hull[kk++] = pts[i];
+    }
+    hull.resize(kk);
+    return hull;
+}
+
+// ---------------------------------------------------------------- printability findings
+
+// Segments of one layer in square buckets, for "what is near here" queries.
+struct SegIndex {
+    double x0 = 0, y0 = 0, b = 1;
+    int nx = 0, ny = 0;
+    std::vector<uint32_t> start, items;
+
+    void build(const std::vector<Seg>& segs, double bucket) {
+        nx = ny = 0;
+        if (segs.empty()) return;
+        float lx = segs[0].ax, ly = segs[0].ay, hx = lx, hy = ly;
+        for (const Seg& s : segs) {
+            lx = std::min({lx, s.ax, s.bx});
+            hx = std::max({hx, s.ax, s.bx});
+            ly = std::min({ly, s.ay, s.by});
+            hy = std::max({hy, s.ay, s.by});
+        }
+        // Coarser buckets for big layers keep the table small (queries then look at more segments).
+        b = std::max({bucket, (hx - lx) / 400.0, (hy - ly) / 400.0, 1e-3});
+        x0 = lx;
+        y0 = ly;
+        nx = (int)((hx - lx) / b) + 1;
+        ny = (int)((hy - ly) / b) + 1;
+        start.assign((size_t)nx * ny + 1, 0);
+        for (int pass = 0; pass < 2; ++pass) {
+            if (pass == 1) {
+                for (size_t i = 1; i < start.size(); ++i) start[i] += start[i - 1];
+                items.resize(start.back());
+            }
+            for (uint32_t si = 0; si < segs.size(); ++si) {
+                const Seg& s = segs[si];
+                const int bx0 = cellX(std::min(s.ax, s.bx)), bx1 = cellX(std::max(s.ax, s.bx));
+                const int by0 = cellY(std::min(s.ay, s.by)), by1 = cellY(std::max(s.ay, s.by));
+                for (int y = by0; y <= by1; ++y)
+                    for (int x = bx0; x <= bx1; ++x) {
+                        const size_t c = (size_t)y * nx + x;
+                        if (pass == 0) ++start[c + 1];
+                        else items[start[c]++] = si;
+                    }
+            }
+        }
+        // The second pass advanced every start to the next bucket's: shift back.
+        for (size_t i = start.size() - 1; i > 0; --i) start[i] = start[i - 1];
+        start[0] = 0;
+    }
+    int cellX(double x) const { return std::clamp((int)((x - x0) / b), 0, nx - 1); }
+    int cellY(double y) const { return std::clamp((int)((y - y0) / b), 0, ny - 1); }
+
+    // Calls f(segment index) for the segments in the buckets that overlap the box (a segment
+    // can come more than once).
+    template <typename F>
+    void query(double qx0, double qy0, double qx1, double qy1, F&& f) const {
+        if (nx == 0) return;
+        const int bx0 = cellX(qx0), bx1 = cellX(qx1), by0 = cellY(qy0), by1 = cellY(qy1);
+        for (int y = by0; y <= by1; ++y)
+            for (int x = bx0; x <= bx1; ++x) {
+                const size_t c = (size_t)y * nx + x;
+                for (uint32_t k = start[c]; k < start[c + 1]; ++k) f(items[k]);
+            }
+    }
+};
+
+// A place where the solid is thinner than the limit, measured straight in from the contour.
+struct ThinSample {
+    float x, y;              // middle of the solid there
+    float t;                 // thickness (mm)
+    uint32_t tri, opposite;  // the triangles on both sides
+};
+
+// Casts a short ray into the solid from points along every contour segment (every `step` mm)
+// and keeps the points where it leaves the solid again within `limit`: the wall there is that
+// thick. Rays only meet segments of the same part, so each part's own walls are measured.
+// Segments marked in `skip` are not cast from; segments marked in `flat` (cut from nearly
+// horizontal faces: the slice is the thin edge of a top or bottom surface, not a wall) neither,
+// and a ray that first meets one measures nothing.
+void findThin(const std::vector<Seg>& segs, const std::vector<uint16_t>& segPart, const std::vector<uint8_t>& skip,
+              const std::vector<uint8_t>& flat, const SegIndex& index, double limit, double step, std::vector<ThinSample>& out) {
+    for (uint32_t si = 0; si < segs.size(); ++si) {
+        if (skip[si] || flat[si]) continue;
+        const Seg& s = segs[si];
+        const double ex = s.bx - s.ax, ey = s.by - s.ay, len = std::sqrt(ex * ex + ey * ey);
+        if (len < 1e-9) continue;
+        const double dx = -ey / len, dy = ex / len;  // into the solid (it is on the left)
+        const int n = std::max(1, (int)std::ceil(len / step));
+        for (int q = 0; q < n; ++q) {
+            const double f = (q + 0.5) / n;
+            const double px = s.ax + ex * f, py = s.ay + ey * f;
+            double best = limit;
+            int hit = -1;
+            bool exits = false;
+            index.query(std::min(px, px + dx * limit), std::min(py, py + dy * limit), std::max(px, px + dx * limit),
+                        std::max(py, py + dy * limit), [&](uint32_t oi) {
+                            if (oi == si || segPart[oi] != segPart[si]) return;
+                            const Seg& o = segs[oi];
+                            const double fx = o.bx - o.ax, fy = o.by - o.ay;
+                            const double den = dx * fy - dy * fx;  // > 0: the ray leaves the solid through it
+                            if (std::fabs(den) < 1e-12) return;
+                            const double wx = o.ax - px, wy = o.ay - py;
+                            const double u = (wx * fy - wy * fx) / den, v = (wx * dy - wy * dx) / den;
+                            if (u <= 1e-6 || u >= best || v < 0 || v > 1) return;
+                            best = u;
+                            hit = (int)oi;
+                            exits = den > 0;
+                        });
+            // The first contour the ray meets must be where it leaves the solid; otherwise it
+            // started outside (overlapping shells) and measured nothing. A neighbouring segment
+            // of the contour is the other side of a corner (or a fold in the mesh), not of a wall.
+            if (hit < 0 || !exits || flat[hit]) continue;
+            const Seg& o = segs[hit];
+            if (o.ka == s.ka || o.ka == s.kb || o.kb == s.ka || o.kb == s.kb) continue;
+            out.push_back({(float)(px + dx * best * 0.5), (float)(py + dy * best * 0.5), (float)best, s.tri, segs[hit].tri});
+        }
+    }
+}
+
+// Whether (x, y) is inside the layer's solid (non-zero winding over its contour segments).
+bool insideSegs(const std::vector<Seg>& segs, double x, double y) {
+    int wind = 0;
+    for (const Seg& s : segs) {
+        const bool a = s.ay <= y, b = s.by <= y;
+        if (a == b) continue;
+        const double t = (y - s.ay) / (s.by - s.ay);
+        if (s.ax + (s.bx - s.ax) * t > x) wind += b ? -1 : 1;
+    }
+    return wind != 0;
+}
+
+struct UnionFind {
+    std::vector<int> p;
+    explicit UnionFind(size_t n) : p(n) {
+        for (size_t i = 0; i < n; ++i) p[i] = (int)i;
+    }
+    int find(int i) {
+        while (p[i] != i) i = p[i] = p[p[i]];
+        return i;
+    }
+    void unite(int a, int b) {
+        a = find(a);
+        b = find(b);
+        if (a != b) p[std::max(a, b)] = std::min(a, b);
+    }
+};
+
+// Joins points closer than `gap` (8-connected cells of that size) and returns a group id per
+// point (the groups numbered in order of their first point).
+std::vector<int> groupPoints(const std::vector<V2>& pts, double gap) {
+    const size_t n = pts.size();
+    std::vector<int> group(n, 0);
+    if (n == 0) return group;
+    auto key = [&](int64_t cx, int64_t cy) { return (uint64_t)(cx + (1 << 30)) << 32 | (uint64_t)(cy + (1 << 30)); };
+    std::vector<std::pair<uint64_t, uint32_t>> cells(n);
+    for (uint32_t i = 0; i < n; ++i)
+        cells[i] = {key((int64_t)std::floor(pts[i].x / gap), (int64_t)std::floor(pts[i].y / gap)), i};
+    std::sort(cells.begin(), cells.end());
+    UnionFind uf(n);
+    for (size_t i = 1; i < n; ++i)
+        if (cells[i].first == cells[i - 1].first) uf.unite((int)cells[i].second, (int)cells[i - 1].second);
+    for (size_t i = 0; i < n; ++i) {
+        if (i > 0 && cells[i].first == cells[i - 1].first) continue;
+        const int64_t cx = (int64_t)(cells[i].first >> 32) - (1 << 30), cy = (int64_t)(cells[i].first & 0xffffffffu) - (1 << 30);
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx) {
+                if ((dy < 0) || (dy == 0 && dx <= 0)) continue;  // each neighbour pair once
+                const uint64_t k = key(cx + dx, cy + dy);
+                auto it = std::lower_bound(cells.begin(), cells.end(), std::make_pair(k, 0u));
+                if (it != cells.end() && it->first == k) uf.unite((int)cells[i].second, (int)it->second);
+            }
+    }
+    std::vector<int> id(n, -1);
+    int next = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const int r = uf.find((int)i);
+        if (id[r] < 0) id[r] = next++;
+        group[i] = id[r];
+    }
+    return group;
+}
+
 }  // namespace
 
-PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress progress) {
+bool readPrintSettings(PrintSettings& s, const float* fv, size_t nf, const int32_t* nv, size_t nn) {
+    float* dst[] = {&s.layerHeight, &s.firstLayerHeight, &s.outerWidth, &s.innerWidth, &s.infillWidth, &s.solidWidth,
+                    &s.topWidth, &s.firstLayerWidth, &s.supportWidth, &s.topThickness, &s.bottomThickness, &s.infillDensity,
+                    &s.infillOverlap, &s.infillAnchor, &s.minSparseArea, &s.outerSpeed, &s.innerSpeed, &s.infillSpeed,
+                    &s.solidSpeed, &s.topSpeed, &s.firstLayerSpeed, &s.firstLayerInfillSpeed, &s.travelSpeed, &s.bridgeSpeed,
+                    &s.supportSpeed, &s.supportInterfaceSpeed, &s.overhangSpeed[0], &s.overhangSpeed[1], &s.overhangSpeed[2],
+                    &s.smallPerimeterFactor, &s.smallPerimeterRadius, &s.outerAccel, &s.innerAccel, &s.infillAccel,
+                    &s.solidAccel, &s.topAccel, &s.travelAccel, &s.firstLayerAccel, &s.jerk, &s.maxVolumetricSpeed,
+                    &s.minLayerTime, &s.minSpeed, &s.retractLength, &s.retractSpeed, &s.retractMinTravel, &s.zHop,
+                    &s.zSpeed, &s.skirtDistance, &s.supportAngle, &s.supportSpacing, &s.supportInterfaceSpacing,
+                    &s.filamentDiameter, &s.flowRatio};
+    constexpr size_t kFloats = sizeof(dst) / sizeof(dst[0]);
+    static_assert(kFloats == 53, "settings layout (Estimate.kt floats())");
+    if (!fv || !nv || nf < kFloats || nn < 9) return false;
+    for (size_t i = 0; i < kFloats; ++i) *dst[i] = fv[i];
+    s.walls = nv[0];
+    s.topLayers = nv[1];
+    s.bottomLayers = nv[2];
+    s.topOneWall = nv[3] != 0;
+    s.infillPattern = nv[4];
+    s.skirtLoops = nv[5];
+    s.supports = nv[6] != 0;
+    s.treeSupports = nv[7] != 0;
+    s.supportInterfaceLayers = nv[8];
+    return true;
+}
+
+PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress progress, PrintReport* out) {
     PrintEstimate est;
     const size_t nt = m.triangleCount();
     auto included = [&](size_t part) { return s.parts.empty() || (part < s.parts.size() && s.parts[part]); };
@@ -327,6 +557,58 @@ PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress pro
     // Shell counts: at least the layers, at least the thickness.
     const int topN = std::max(1, std::max(s.topLayers, (int)std::ceil(s.topThickness / h - 1e-6)));
     const int botN = std::max(1, std::max(s.bottomLayers, (int)std::ceil(s.bottomThickness / h - 1e-6)));
+    // Slice height of layer k (mid-layer).
+    auto zOf = [&](int k) { return k == 0 ? bb.min.z + h1 * 0.5 : bb.min.z + h1 + (k - 0.5) * h; };
+
+    // Printability report: per-layer findings (written only by the chunk that keeps layer k, so
+    // without locks), and the top surfaces that lie between two slice planes, by gap (gap g is
+    // between planes g - 1 and g): the material under them is only printed if the plane below
+    // cuts it.
+    const bool geometryOnly = out && out->params.geometryOnly;
+    std::vector<uint32_t> gapStart, gapTris;
+    if (out) {
+        out->cell = c;
+        out->bedZ = bb.min.z;
+        out->layerZ.resize(nLayers);
+        out->layerH.resize(nLayers);
+        for (int k = 0; k < nLayers; ++k) {
+            out->layerZ[k] = zOf(k);
+            out->layerH[k] = k == 0 ? h1 : h;
+        }
+        out->layers.assign(nLayers, LayerFindings());
+        out->footprint.clear();
+        out->contactArea = 0;
+        auto planeBelow = [&](double z) {  // highest slice plane at or below z; -1 below the first
+            if (z < zOf(0)) return -1;
+            int k = std::clamp((int)std::floor((z - bb.min.z - h1) / h + 0.5), 0, nLayers - 1);
+            while (k + 1 < nLayers && zOf(k + 1) <= z) ++k;
+            while (k > 0 && zOf(k) > z) --k;
+            return k;
+        };
+        std::vector<std::pair<int, uint32_t>> cand;
+        for (size_t pi = 0; pi < m.parts.size(); ++pi) {
+            if (!included(pi)) continue;
+            const Part& p = m.parts[pi];
+            for (uint32_t t = p.firstIndex / 3; t < (p.firstIndex + p.indexCount) / 3; ++t) {
+                const int g0 = planeBelow(tzmin[t]);
+                if (g0 != planeBelow(tzmax[t])) continue;  // cut by a plane
+                Vec3 a = m.vertex(m.indices[3 * t]), b = m.vertex(m.indices[3 * t + 1]), cc = m.vertex(m.indices[3 * t + 2]);
+                Vec3 n = cross(b - a, cc - a);
+                if (flip[t]) n = -n;
+                const float nl = length(n);
+                if (nl < 1e-12f || n.z < 0.05f * nl) continue;  // not facing up
+                cand.push_back({g0 + 1, t});
+            }
+        }
+        std::sort(cand.begin(), cand.end());
+        gapStart.assign(nLayers + 2, 0);
+        gapTris.resize(cand.size());
+        for (size_t i = 0; i < cand.size(); ++i) {
+            ++gapStart[cand[i].first + 1];
+            gapTris[i] = cand[i].second;
+        }
+        for (size_t i = 1; i < gapStart.size(); ++i) gapStart[i] += gapStart[i - 1];
+    }
 
     const double jerk = std::max(0.5f, s.jerk);
     const double flowCap = std::max(0.5f, s.maxVolumetricSpeed);
@@ -414,7 +696,7 @@ PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress pro
                 }
                 const double nxy = std::sqrt((double)n.x * n.x + (double)n.y * n.y);
                 const float slope = n.z < 0 ? (float)std::min(1e3, -n.z / std::max(nxy, 1e-12)) : 0.f;
-                segs.push_back({px[0], py[0], px[1], py[1], slope, key[0], key[1]});
+                segs.push_back({px[0], py[0], px[1], py[1], slope, t, key[0], key[1]});
             }
             // Fill with the non-zero winding rule (overlapping parts merge, like a slicer's union).
             L.inside.assign(g.size(), 0);
@@ -513,10 +795,12 @@ PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress pro
                     }
                 }
             }
+            if (out) L.segLoop.assign(ns, -1);
             for (size_t ci = 0; ci < chains.size(); ++ci) {
                 const auto& ch = chains[ci];
                 if (ch.size() < 2) continue;
                 Loop lp;
+                lp.closed = !open[ci];
                 for (uint32_t i : ch) {
                     lp.pts.push_back({segs[i].ax, segs[i].ay});
                     lp.slope.push_back(segs[i].slope);
@@ -534,21 +818,515 @@ PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress pro
                 }
                 if (lp.length > 0.3) {
                     simplifyLoop(lp, 0.02);
+                    if (out)
+                        for (uint32_t i : ch) L.segLoop[i] = (int32_t)L.loops.size();
                     L.loops.push_back(std::move(lp));
                 }
             }
             L.segs = std::move(segs);
         };
 
-        std::vector<float> depth(g.size(), 0.f);
+        // (The report-only pass skips the walls and fills, so it needs no depth, labels or classes.)
+        const size_t fullSize = geometryOnly ? 0 : g.size();
+        std::vector<float> depth(fullSize, 0.f);
         std::vector<uint8_t> prevInside(g.size(), 0), prevCls(g.size(), kEmpty), cls(g.size(), kEmpty), roof(g.size(), 0);
-        std::vector<int> label(g.size(), -1), rowScratch(g.size(), 0);
-        std::vector<uint8_t> mask(g.size(), 0), mask2(g.size(), 0), mask3(g.size(), 0);
+        std::vector<int> label(fullSize, -1), rowScratch(g.size(), 0);
+        std::vector<uint8_t> mask(g.size(), 0), mask2(g.size(), 0), mask3(fullSize, 0);
         std::vector<uint32_t> stack;
         Box prevBox;
 
         // Run lengths (mm) of each fill class along each grid direction, for the current layer.
         std::vector<float> runs[kClassCount][4];
+
+        // ---- printability findings (report only; written for kept layers only)
+        const size_t repSize = out ? g.size() : 0;
+        std::vector<int32_t> comp(repSize, -1), dist(repSize, 0);  // component of a cell; steps from the support
+        std::vector<uint8_t> isl(repSize, 0);                        // cells of an island in this layer
+        std::vector<uint32_t> touched, islCells, queue, bfs;
+        std::vector<uint16_t> segPart;
+        std::vector<uint8_t> segSkip, segFlat;
+        std::vector<ThinSample> thin;
+        std::vector<V2> spots;
+        std::vector<float> share;
+        std::vector<uint32_t> tris;
+        SegIndex segIndex;
+        int freshCells = 0;  // cells of the current layer with nothing under them (set by `overhangs`)
+
+        auto emit = [&](int k, LayerFinding f, const uint32_t* t, size_t n) {
+            LayerFindings& lf = out->layers[k];
+            f.triBegin = (uint32_t)lf.triangles.size();
+            f.triCount = (uint32_t)n;
+            lf.triangles.insert(lf.triangles.end(), t, t + n);
+            lf.items.push_back(f);
+        };
+        auto cellBox = [&](LayerFinding& f, int x0, int y0, int x1, int y1) {  // cells [x0, x1] × [y0, y1]
+            f.x0 = (float)(g.x0 + x0 * c);
+            f.y0 = (float)(g.y0 + y0 * c);
+            f.x1 = (float)(g.x0 + (x1 + 1) * c);
+            f.y1 = (float)(g.y0 + (y1 + 1) * c);
+        };
+        // Floods the 4-connected cells of B where in(i) holds, starting at i0 and marking them in
+        // `comp` with `id`; leaves them in `queue`. Returns the cell bounding box.
+        auto flood = [&](const Box& B, size_t i0, int id, auto&& in, int& bx0, int& by0, int& bx1, int& by1) {
+            queue.clear();
+            queue.push_back((uint32_t)i0);
+            comp[i0] = id;
+            touched.push_back((uint32_t)i0);
+            bx0 = bx1 = (int)(i0 % g.nx);
+            by0 = by1 = (int)(i0 / g.nx);
+            for (size_t head = 0; head < queue.size(); ++head) {
+                const uint32_t i = queue[head];
+                const int cx = (int)(i % g.nx), cy = (int)(i / g.nx);
+                bx0 = std::min(bx0, cx);
+                bx1 = std::max(bx1, cx);
+                by0 = std::min(by0, cy);
+                by1 = std::max(by1, cy);
+                const int nb[4][2] = {{cx - 1, cy}, {cx + 1, cy}, {cx, cy - 1}, {cx, cy + 1}};
+                for (auto& q : nb) {
+                    if (q[0] < B.x0 || q[0] >= B.x1 || q[1] < B.y0 || q[1] >= B.y1) continue;
+                    const size_t j = (size_t)q[1] * g.nx + q[0];
+                    if (comp[j] >= 0 || !in(j)) continue;
+                    comp[j] = id;
+                    queue.push_back((uint32_t)j);
+                    touched.push_back((uint32_t)j);
+                }
+            }
+        };
+        auto clearComp = [&]() {
+            for (uint32_t i : touched) comp[i] = -1;
+            touched.clear();
+        };
+        auto centre = [&](LayerFinding& f) {  // centroid of the cells in `queue`
+            double sx = 0, sy = 0;
+            for (uint32_t i : queue) {
+                sx += (double)(i % g.nx);
+                sy += (double)(i / g.nx);
+            }
+            f.x = (float)(g.x0 + (sx / queue.size() + 0.5) * c);
+            f.y = (float)(g.y0 + (sy / queue.size() + 0.5) * c);
+            f.area = (float)(queue.size() * cellArea);
+        };
+
+        // From the contours (exact, whatever the cell size; runs before the empty-layer return):
+        // thin walls, small details, small round holes, surfaces thinner than a layer, and the
+        // first layer's footprint.
+        auto reportContours = [&](int k, const Layer& L) {
+            const PrintReportParams& rp = out->params;
+            const double w = rp.thinWidth;
+            const size_t ns = L.segs.size();
+            segPart.resize(ns);
+            segFlat.resize(ns);
+            for (size_t i = 0; i < ns; ++i) {
+                const uint32_t t = L.segs[i].tri;
+                segPart[i] = m.partIds[m.indices[3 * t]];
+                const Vec3 a = m.vertex(m.indices[3 * t]);
+                const Vec3 n = cross(m.vertex(m.indices[3 * t + 1]) - a, m.vertex(m.indices[3 * t + 2]) - a);
+                segFlat[i] = std::fabs(n.z) > 0.8f * length(n);  // within ~37° of horizontal
+            }
+            segSkip.assign(ns, 0);
+
+            // Details (small outer contours) and holes (small round inner ones).
+            std::vector<int> loopFinding(L.loops.size(), -1);
+            std::vector<LayerFinding> found;
+            for (size_t li = 0; li < L.loops.size(); ++li) {
+                const Loop& lp = L.loops[li];
+                if (!lp.closed || lp.length <= 0 || lp.pts.size() < 3) continue;
+                const double A = std::fabs(lp.area);
+                const double round = std::min(1.0, 4 * kPi * A / (lp.length * lp.length));
+                LayerFinding f;
+                if (lp.area > 0 && A < rp.detailArea) {
+                    f.kind = LayerFinding::kDetail;
+                    // Width of the feature: 2A/L for a strip, the diameter for a disc.
+                    f.value = (float)(2 * A / lp.length * (1 + round));
+                } else if (lp.area < 0 && round > 0.6) {
+                    const double d = 2 * std::sqrt(A / kPi);
+                    if (d >= rp.holeDiameter) continue;
+                    f.kind = LayerFinding::kHole;
+                    f.value = (float)d;
+                } else {
+                    continue;
+                }
+                f.aux = (float)round;
+                f.area = (float)A;
+                double cx = 0, cy = 0, a2 = 0;
+                f.x0 = f.x1 = (float)lp.pts[0].x;
+                f.y0 = f.y1 = (float)lp.pts[0].y;
+                for (size_t q = 0; q < lp.pts.size(); ++q) {
+                    const V2& a = lp.pts[q];
+                    const V2& b = lp.pts[(q + 1) % lp.pts.size()];
+                    const double cr = a.x * b.y - b.x * a.y;
+                    a2 += cr;
+                    cx += (a.x + b.x) * cr;
+                    cy += (a.y + b.y) * cr;
+                    f.x0 = std::min(f.x0, (float)a.x);
+                    f.x1 = std::max(f.x1, (float)a.x);
+                    f.y0 = std::min(f.y0, (float)a.y);
+                    f.y1 = std::max(f.y1, (float)a.y);
+                }
+                f.x = std::fabs(a2) > 1e-12 ? (float)(cx / (3 * a2)) : 0.5f * (f.x0 + f.x1);
+                f.y = std::fabs(a2) > 1e-12 ? (float)(cy / (3 * a2)) : 0.5f * (f.y0 + f.y1);
+                // With several parts, another part can fill the hole.
+                if (f.kind == LayerFinding::kHole && m.parts.size() > 1 && f.value > 2 * c && L.inside[(size_t)g.cellY(f.y) * g.nx + g.cellX(f.x)])
+                    continue;
+                loopFinding[li] = (int)found.size();
+                found.push_back(f);
+            }
+            if (!found.empty()) {
+                std::vector<std::vector<uint32_t>> loopTris(found.size());
+                for (size_t si = 0; si < ns; ++si) {
+                    const int li = L.segLoop.empty() ? -1 : L.segLoop[si];
+                    if (li < 0 || loopFinding[li] < 0) continue;
+                    loopTris[loopFinding[li]].push_back(L.segs[si].tri);
+                    if (found[loopFinding[li]].kind == LayerFinding::kDetail) segSkip[si] = 1;
+                }
+                for (size_t i = 0; i < found.size(); ++i) {
+                    auto& t = loopTris[i];
+                    std::sort(t.begin(), t.end());
+                    t.erase(std::unique(t.begin(), t.end()), t.end());
+                    emit(k, found[i], t.data(), t.size());
+                }
+            }
+
+            // Thin walls: where a ray into the solid leaves it again within the line width.
+            thin.clear();
+            if (ns > 0) {
+                segIndex.build(L.segs, w);
+                findThin(L.segs, segPart, segSkip, segFlat, segIndex, w, 0.75 * w, thin);
+            }
+            if (!thin.empty()) {
+                const double step = 0.75 * w;
+                spots.resize(thin.size());
+                for (size_t i = 0; i < thin.size(); ++i) spots[i] = {thin[i].x, thin[i].y};
+                const std::vector<int> grp = groupPoints(spots, 2 * w);
+                const int ng = grp.empty() ? 0 : *std::max_element(grp.begin(), grp.end()) + 1;
+                std::vector<std::vector<uint32_t>> members(ng);
+                for (size_t i = 0; i < thin.size(); ++i) members[grp[i]].push_back((uint32_t)i);
+                std::vector<float> ts;
+                for (const auto& mem : members) {
+                    // A wall keeps about the same thickness along its length. Where two surfaces meet
+                    // at a narrow angle (or a round one touches a flat one) the solid thins out to
+                    // nothing in a wedge instead: the slicer only leaves out that sliver.
+                    ts.clear();
+                    for (uint32_t i : mem) ts.push_back(thin[i].t);
+                    std::nth_element(ts.begin(), ts.begin() + ts.size() / 2, ts.end());
+                    const float typical = ts[ts.size() / 2];
+                    size_t even = 0;
+                    for (uint32_t i : mem) even += std::fabs(thin[i].t - typical) <= 0.3f * typical + 0.02f;
+                    // Thinner than 0.02 mm is a fold in the mesh rather than a wall (slicers drop it).
+                    if (even < 0.5 * mem.size() || typical < 0.02f) continue;
+                    LayerFinding f;
+                    f.kind = LayerFinding::kThin;
+                    f.value = typical;
+                    f.x0 = f.y0 = 1e30f;
+                    f.x1 = f.y1 = -1e30f;
+                    float nearest = 1e30f;
+                    tris.clear();
+                    for (uint32_t i : mem) {
+                        const ThinSample& s0 = thin[i];
+                        if (std::fabs(s0.t - typical) < nearest) {  // a typical place, for the marker
+                            nearest = std::fabs(s0.t - typical);
+                            f.x = s0.x;
+                            f.y = s0.y;
+                        }
+                        const float r = 0.5f * s0.t;
+                        f.x0 = std::min(f.x0, s0.x - r);
+                        f.x1 = std::max(f.x1, s0.x + r);
+                        f.y0 = std::min(f.y0, s0.y - r);
+                        f.y1 = std::max(f.y1, s0.y + r);
+                        f.area += (float)(0.5 * s0.t * step);
+                        tris.push_back(s0.tri);
+                        tris.push_back(s0.opposite);
+                    }
+                    f.aux = (float)(0.5 * even * step);  // both sides of the wall are sampled
+                    std::sort(tris.begin(), tris.end());
+                    tris.erase(std::unique(tris.begin(), tris.end()), tris.end());
+                    emit(k, f, tris.data(), tris.size());
+                }
+            }
+
+            // Surfaces between two slice planes: the material under a top surface is printed only
+            // if the plane below cuts it, which it doesn't when it is thinner than a layer.
+            auto vanish = [&](int gap, double zBelow, bool plane) {
+                tris.clear();
+                int exact = 0;
+                share.clear();
+                for (uint32_t q = gapStart[gap]; q < gapStart[gap + 1]; ++q) {
+                    const uint32_t t = gapTris[q];
+                    const Vec3 a = m.vertex(m.indices[3 * t]), b = m.vertex(m.indices[3 * t + 1]), cc = m.vertex(m.indices[3 * t + 2]);
+                    // A few points spread over the triangle (a big one can be partly over solid).
+                    int missing = 7;
+                    if (plane) {
+                        missing = 0;
+                        const double wts[7][3] = {{1. / 3, 1. / 3, 1. / 3}, {.8, .1, .1}, {.1, .8, .1}, {.1, .1, .8}, {.45, .45, .1}, {.1, .45, .45}, {.45, .1, .45}};
+                        for (const auto& wt : wts) {
+                            const double x = wt[0] * a.x + wt[1] * b.x + wt[2] * cc.x, y = wt[0] * a.y + wt[1] * b.y + wt[2] * cc.y;
+                            const int cx = g.cellX(x), cy = g.cellY(y);
+                            bool in = false;
+                            for (int yy = std::max(0, cy - 1); yy <= std::min(g.ny - 1, cy + 1) && !in; ++yy)
+                                for (int xx = std::max(0, cx - 1); xx <= std::min(g.nx - 1, cx + 1) && !in; ++xx) in = L.inside[(size_t)yy * g.nx + xx];
+                            // Narrow features can fall between cell centres: check the contours, a
+                            // bounded number of times (when unsure, say nothing).
+                            if (!in && exact++ < 256 && !insideSegs(L.segs, x, y)) ++missing;
+                        }
+                    }
+                    if (missing == 0) continue;
+                    tris.push_back(t);
+                    share.push_back((float)missing / 7.f);
+                }
+                if (tris.empty()) return;
+                spots.resize(tris.size());
+                for (size_t i = 0; i < tris.size(); ++i) {
+                    const uint32_t t = tris[i];
+                    const Vec3 a = m.vertex(m.indices[3 * t]), b = m.vertex(m.indices[3 * t + 1]), cc = m.vertex(m.indices[3 * t + 2]);
+                    spots[i] = {(a.x + b.x + cc.x) / 3.0, (a.y + b.y + cc.y) / 3.0};
+                }
+                const std::vector<int> grp = groupPoints(spots, std::max(1.0, 3 * c));
+                const int ng = *std::max_element(grp.begin(), grp.end()) + 1;
+                std::vector<std::vector<uint32_t>> members(ng);
+                for (size_t i = 0; i < tris.size(); ++i) members[grp[i]].push_back((uint32_t)i);
+                std::vector<uint32_t> memTris;
+                for (const auto& mem : members) {
+                    LayerFinding f;
+                    f.kind = LayerFinding::kVanish;
+                    f.x0 = f.y0 = 1e30f;
+                    f.x1 = f.y1 = -1e30f;
+                    double sx = 0, sy = 0, sa = 0;
+                    memTris.clear();
+                    for (uint32_t i : mem) {
+                        const uint32_t t = tris[i];
+                        memTris.push_back(t);
+                        const Vec3 a = m.vertex(m.indices[3 * t]), b = m.vertex(m.indices[3 * t + 1]), cc = m.vertex(m.indices[3 * t + 2]);
+                        const double ar = share[i] * 0.5 * std::fabs((b.x - a.x) * (cc.y - a.y) - (b.y - a.y) * (cc.x - a.x)) + 1e-9;
+                        sx += ar * (a.x + b.x + cc.x) / 3.0;
+                        sy += ar * (a.y + b.y + cc.y) / 3.0;
+                        sa += ar;
+                        f.x0 = std::min({f.x0, a.x, b.x, cc.x});
+                        f.x1 = std::max({f.x1, a.x, b.x, cc.x});
+                        f.y0 = std::min({f.y0, a.y, b.y, cc.y});
+                        f.y1 = std::max({f.y1, a.y, b.y, cc.y});
+                        f.value = std::max(f.value, (float)(tzmax[t] - zBelow));
+                    }
+                    f.x = (float)(sx / sa);
+                    f.y = (float)(sy / sa);
+                    f.area = (float)sa;
+                    emit(k, f, memTris.data(), memTris.size());
+                }
+            };
+            if (k == 0) vanish(0, bb.min.z, false);
+            vanish(k + 1, L.z, true);
+
+            // What stands on the bed: the first layer's area and its convex hull.
+            if (k == 0) {
+                std::vector<V2> outer;
+                double contact = 0;
+                for (const Loop& lp : L.loops) {
+                    if (!lp.closed) continue;
+                    contact += lp.area;
+                    if (lp.area > 0) outer.insert(outer.end(), lp.pts.begin(), lp.pts.end());
+                }
+                std::vector<V2> hull = convexHull(std::move(outer));
+                if (!hull.empty()) hull.pop_back();
+                out->footprint.clear();
+                for (const V2& p : hull) out->footprint.push_back({(float)p.x, (float)p.y});
+                out->contactArea = std::max(0.0, contact);
+            }
+        };
+
+        // Islands: groups of cells with nothing under them, none of them within the support
+        // angle's reach of the layer below (mask2 holds that reach while `overhangs` runs).
+        auto findIslands = [&](int k, const Layer& L) {
+            const Box B = L.box;
+            auto fresh = [&](size_t i) { return L.inside[i] && !prevInside[i]; };
+            int bx0, by0, bx1, by1;
+            for (int y = B.y0; y < B.y1; ++y)
+                for (int x = B.x0; x < B.x1; ++x) {
+                    const size_t i0 = (size_t)y * g.nx + x;
+                    if (!fresh(i0) || comp[i0] >= 0) continue;
+                    flood(B, i0, 0, fresh, bx0, by0, bx1, by1);
+                    bool near = false;
+                    for (uint32_t i : queue) near = near || mask2[i];
+                    if (near || queue.size() < 2) continue;
+                    for (uint32_t i : queue) {
+                        isl[i] = 1;
+                        islCells.push_back(i);
+                    }
+                    LayerFinding f;
+                    f.kind = LayerFinding::kIsland;
+                    centre(f);
+                    cellBox(f, bx0, by0, bx1, by1);
+                    emit(k, f, nullptr, 0);
+                }
+            clearComp();
+        };
+
+        // Overhangs and bridges: groups of roof cells (islands aside). A group a slicer can
+        // bridge (most of it lies on straight runs held at both ends, in one of four directions)
+        // is a bridge with the longest such run as its span; anything else hangs off one side.
+        auto findOverhangs = [&](int k, const Layer& L) {
+            const Box B = L.box;
+            auto inRoof = [&](size_t i) { return roof[i] && !isl[i]; };
+            auto held = [&](int x, int y) {
+                if (x < 0 || y < 0 || x >= g.nx || y >= g.ny) return false;
+                const size_t i = (size_t)y * g.nx + x;
+                return L.inside[i] && !roof[i];
+            };
+            int id = 0, bx0, by0, bx1, by1;
+            for (int y = B.y0; y < B.y1; ++y)
+                for (int x = B.x0; x < B.x1; ++x) {
+                    const size_t i0 = (size_t)y * g.nx + x;
+                    if (!inRoof(i0) || comp[i0] >= 0) continue;
+                    const int cid = id++;
+                    flood(B, i0, cid, inRoof, bx0, by0, bx1, by1);
+                    const size_t members = queue.size();
+                    if (members < 2) continue;
+                    LayerFinding f;
+                    centre(f);
+                    cellBox(f, bx0, by0, bx1, by1);
+                    // Reach: how far the farthest cell is from where the overhang is held. Each cell
+                    // takes the nearest held-edge cell of its neighbour (breadth-first, 8 directions),
+                    // which follows straight-line distances closely.
+                    bfs.clear();
+                    for (uint32_t i : queue) {
+                        const int cx = (int)(i % g.nx), cy = (int)(i / g.nx);
+                        const bool edge = held(cx - 1, cy) || held(cx + 1, cy) || held(cx, cy - 1) || held(cx, cy + 1);
+                        dist[i] = edge ? (int32_t)i : -1;  // here: the held-edge cell it hangs from
+                        if (edge) bfs.push_back(i);
+                    }
+                    double far2 = 0;
+                    for (size_t head = 0; head < bfs.size(); ++head) {
+                        const uint32_t i = bfs[head];
+                        const int cx = (int)(i % g.nx), cy = (int)(i / g.nx);
+                        const int sx0 = dist[i] % g.nx, sy0 = dist[i] / g.nx;
+                        far2 = std::max(far2, (double)(cx - sx0) * (cx - sx0) + (double)(cy - sy0) * (cy - sy0));
+                        for (int dy = -1; dy <= 1; ++dy)
+                            for (int dx = -1; dx <= 1; ++dx) {
+                                const int qx = cx + dx, qy = cy + dy;
+                                if ((dx == 0 && dy == 0) || qx < 0 || qy < 0 || qx >= g.nx || qy >= g.ny) continue;
+                                const size_t j = (size_t)qy * g.nx + qx;
+                                if (comp[j] != cid || dist[j] >= 0) continue;
+                                dist[j] = dist[i];
+                                bfs.push_back((uint32_t)j);
+                            }
+                    }
+                    const double far = bfs.empty() ? std::max(bx1 - bx0, by1 - by0) + 1.0  // held nowhere along an edge
+                                                   : std::sqrt(far2) + 1.0;
+                    // Bridge spans along X, Y and the diagonals.
+                    double span = 1e30;
+                    const int dirs[4][2] = {{1, 0}, {0, 1}, {1, 1}, {1, -1}};
+                    for (int d = 0; d < 4; ++d) {
+                        const int sx = dirs[d][0], sy = dirs[d][1];
+                        size_t bridged = 0;
+                        int longest = 0;
+                        for (int y = by0; y <= by1; ++y)
+                            for (int x = bx0; x <= bx1; ++x) {
+                                if (comp[(size_t)y * g.nx + x] != cid) continue;
+                                const int px = x - sx, py = y - sy;
+                                if (px >= 0 && py >= 0 && px < g.nx && py < g.ny && comp[(size_t)py * g.nx + px] == cid) continue;
+                                int n = 0, qx = x, qy = y;
+                                while (qx >= 0 && qy >= 0 && qx < g.nx && qy < g.ny && comp[(size_t)qy * g.nx + qx] == cid) {
+                                    ++n;
+                                    qx += sx;
+                                    qy += sy;
+                                }
+                                if (held(px, py) && held(qx, qy)) {
+                                    bridged += n;
+                                    longest = std::max(longest, n);
+                                }
+                            }
+                        if (bridged >= 0.85 * members) span = std::min(span, longest * (d >= 2 ? c * kSqrt2 : c));
+                    }
+                    if (span < 1e30) {
+                        f.kind = LayerFinding::kBridge;
+                        f.value = (float)span;
+                    } else {
+                        f.kind = LayerFinding::kOverhang;
+                        f.value = (float)(far * c);
+                    }
+                    emit(k, f, nullptr, 0);
+                }
+            clearComp();
+            for (uint32_t i : islCells) isl[i] = 0;
+            islCells.clear();
+        };
+
+        // One-layer plates: new surfaces over air (or on the bed) that are gone in the next layer.
+        auto findPlates = [&](int k, const Layer& L, const Layer* above) {
+            const Box B = L.box;
+            auto one = [&](size_t i) { return L.inside[i] && (k == 0 || !prevInside[i]) && !(above && above->inside[i]); };
+            int bx0, by0, bx1, by1;
+            for (int y = B.y0; y < B.y1; ++y)
+                for (int x = B.x0; x < B.x1; ++x) {
+                    const size_t i0 = (size_t)y * g.nx + x;
+                    if (!one(i0) || comp[i0] >= 0) continue;
+                    flood(B, i0, 0, one, bx0, by0, bx1, by1);
+                    // Slivers along sloped edges are not plates: ask for some cells with the
+                    // plate all around them.
+                    int core = 0;
+                    for (uint32_t i : queue) {
+                        const int cx = (int)(i % g.nx), cy = (int)(i / g.nx);
+                        if (cx > B.x0 && cx + 1 < B.x1 && cy > B.y0 && cy + 1 < B.y1 && one(i - 1) && one(i + 1) && one(i - g.nx) && one(i + g.nx)) ++core;
+                    }
+                    if (queue.size() * cellArea < out->params.plateArea || core < 4) continue;
+                    LayerFinding f;
+                    f.kind = LayerFinding::kPlate;
+                    f.value = (float)L.h;
+                    centre(f);
+                    cellBox(f, bx0, by0, bx1, by1);
+                    emit(k, f, nullptr, 0);
+                }
+            clearComp();
+        };
+
+        // Overhangs: cells further out over the layer below than the support angle allows. Bottom
+        // surfaces there are bridged (over air, or over the support's sparse interface). Returns
+        // their area; with `findings` also records islands, overhangs and bridges.
+        auto overhangs = [&](int k, const Layer& L, int X0, int Y0, int X1, int Y1, bool findings) {
+            const Box B = L.box;
+            for (int y = Y0; y < Y1; ++y) std::fill(roof.begin() + (size_t)y * g.nx + X0, roof.begin() + (size_t)y * g.nx + X1, 0);
+            double roofArea = 0;
+            freshCells = 0;
+            if (k > 0) {
+                const int RX0 = std::max(0, X0 - supportR), RY0 = std::max(0, Y0 - supportR);
+                const int RX1 = std::min(g.nx, X1 + supportR), RY1 = std::min(g.ny, Y1 + supportR);
+                auto fresh = [&](size_t i) { return L.inside[i] && !prevInside[i]; };
+                dilate(prevInside, g.nx, RX0, RY0, RX1, RY1, supportR, mask2, rowScratch, fresh);  // mask2: near the layer below
+                for (int y = Y0; y < Y1; ++y)
+                    for (int x = X0; x < X1; ++x) {
+                        const size_t i = (size_t)y * g.nx + x;
+                        roof[i] = fresh(i) && !mask2[i];
+                        freshCells += fresh(i);
+                    }
+                if (findings && freshCells > 0) findIslands(k, L);
+                // Like slicers, grow what needs support back to the whole overhang around it (the strip
+                // within the angle's reach of the layer below rests on the same support).
+                dilate(roof, g.nx, X0, Y0, X1, Y1, supportR + 1, mask2, rowScratch, fresh);
+                for (int y = B.y0; y < B.y1; ++y)
+                    for (int x = B.x0; x < B.x1; ++x) {
+                        const size_t i = (size_t)y * g.nx + x;
+                        roof[i] = mask2[i] && L.inside[i] && !prevInside[i];
+                        if (!roof[i]) continue;
+                        roofArea += cellArea;
+                        if (cls[i] == kBottom) cls[i] = kBridge;
+                    }
+                if (findings && roofArea > 0) findOverhangs(k, L);
+            }
+            return roofArea;
+        };
+
+        // Keeps layer L (its working box) as "the layer below" for the next one.
+        auto keepAsBelow = [&](const Layer& L, int X0, int Y0, int X1, int Y1) {
+            if (!prevBox.empty())
+                for (int y = prevBox.y0; y < prevBox.y1; ++y) {
+                    std::fill(prevInside.begin() + (size_t)y * g.nx + prevBox.x0, prevInside.begin() + (size_t)y * g.nx + prevBox.x1, 0);
+                    std::fill(prevCls.begin() + (size_t)y * g.nx + prevBox.x0, prevCls.begin() + (size_t)y * g.nx + prevBox.x1, kEmpty);
+                }
+            for (int y = Y0; y < Y1; ++y) {
+                const size_t row = (size_t)y * g.nx;
+                std::copy(L.inside.begin() + row + X0, L.inside.begin() + row + X1, prevInside.begin() + row + X0);
+                std::copy(cls.begin() + row + X0, cls.begin() + row + X1, prevCls.begin() + row + X0);
+            }
+            prevBox = {X0, Y0, X1, Y1};
+        };
         // Works out layer k. The warm-up layer before a chunk (keep = false) only sets up "the layer
         // below"; its results are thrown away.
         auto layer = [&](int k, Layer& L, auto& layerAt, PrintEstimate& est, bool keep) {
@@ -564,6 +1342,8 @@ PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress pro
             // Layer change (its travel and retraction are the first contour's).
             tTravelFixed += moveTime(lh, s.zSpeed, zAccel, 0, 0);
 
+            const bool findings = out && keep;
+            if (findings) reportContours(k, L);
             if (B.empty()) {
                 est.travel += tTravelFixed;
                 std::fill(prevInside.begin(), prevInside.end(), 0);
@@ -588,6 +1368,13 @@ PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress pro
             // meet) are not contour and are skipped.
             const int X0 = std::max(0, B.x0 - 1), Y0 = std::max(0, B.y0 - 1), X1 = std::min(g.nx, B.x1 + 1), Y1 = std::min(g.ny, B.y1 + 1);
             const double reach = std::max(infillEdge, topEdge) + c;
+            if (geometryOnly) {
+                // The report needs only the overhangs, islands and plates from the raster.
+                est.supportAreaMm2 += overhangs(k, L, X0, Y0, X1, Y1, findings);
+                if (findings && (k == 0 || freshCells > 0)) findPlates(k, L, layerAt(k + 1));
+                keepAsBelow(L, X0, Y0, X1, Y1);
+                return;
+            }
             for (int y = Y0; y < Y1; ++y) std::fill(depth.begin() + (size_t)y * g.nx + X0, depth.begin() + (size_t)y * g.nx + X1, 1e9f);
             for (const Seg& sg : L.segs) {
                 const double ax = sg.ax, ay = sg.ay, dx = sg.bx - sg.ax, dy = sg.by - sg.ay;
@@ -733,33 +1520,9 @@ PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress pro
                 }
             }
 
-            // Overhangs: cells further out over the layer below than the support angle allows. Bottom
-            // surfaces there are bridged (over air, or over the support's sparse interface).
-            for (int y = Y0; y < Y1; ++y) std::fill(roof.begin() + (size_t)y * g.nx + X0, roof.begin() + (size_t)y * g.nx + X1, 0);
-            double roofArea = 0;
-            if (k > 0) {
-                const int RX0 = std::max(0, X0 - supportR), RY0 = std::max(0, Y0 - supportR);
-                const int RX1 = std::min(g.nx, X1 + supportR), RY1 = std::min(g.ny, Y1 + supportR);
-                auto fresh = [&](size_t i) { return L.inside[i] && !prevInside[i]; };
-                dilate(prevInside, g.nx, RX0, RY0, RX1, RY1, supportR, mask2, rowScratch, fresh);  // mask2: near the layer below
-                for (int y = Y0; y < Y1; ++y)
-                    for (int x = X0; x < X1; ++x) {
-                        const size_t i = (size_t)y * g.nx + x;
-                        roof[i] = fresh(i) && !mask2[i];
-                    }
-                // Like slicers, grow what needs support back to the whole overhang around it (the strip
-                // within the angle's reach of the layer below rests on the same support).
-                dilate(roof, g.nx, X0, Y0, X1, Y1, supportR + 1, mask2, rowScratch, fresh);
-                for (int y = B.y0; y < B.y1; ++y)
-                    for (int x = B.x0; x < B.x1; ++x) {
-                        const size_t i = (size_t)y * g.nx + x;
-                        roof[i] = mask2[i] && L.inside[i] && !prevInside[i];
-                        if (!roof[i]) continue;
-                        roofArea += cellArea;
-                        if (cls[i] == kBottom) cls[i] = kBridge;
-                    }
-            }
-            est.supportAreaMm2 += roofArea;
+            // Overhangs (and, for a report, islands, overhangs, bridges and one-layer plates).
+            est.supportAreaMm2 += overhangs(k, L, X0, Y0, X1, Y1, findings);
+            if (findings && (k == 0 || freshCells > 0)) findPlates(k, L, layerAt(k + 1));
 
             // Connected regions of each fill class: small sparse regions become solid, regions too thin
             // for more than one line are printed as a single line (gap fill), and every region costs a
@@ -957,21 +1720,10 @@ PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress pro
                 std::vector<V2> pts;
                 for (const Loop& lp : L.loops)
                     if (lp.area > 0) pts.insert(pts.end(), lp.pts.begin(), lp.pts.end());
-                if (pts.size() >= 3) {
-                    std::sort(pts.begin(), pts.end(), [](const V2& a, const V2& b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
-                    std::vector<V2> hull(2 * pts.size());
-                    size_t kk = 0;
-                    auto crossz = [](const V2& o, const V2& a, const V2& b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); };
-                    for (size_t i = 0; i < pts.size(); ++i) {
-                        while (kk >= 2 && crossz(hull[kk - 2], hull[kk - 1], pts[i]) <= 0) --kk;
-                        hull[kk++] = pts[i];
-                    }
-                    for (size_t i = pts.size() - 1, t = kk + 1; i-- > 0;) {
-                        while (kk >= t && crossz(hull[kk - 2], hull[kk - 1], pts[i]) <= 0) --kk;
-                        hull[kk++] = pts[i];
-                    }
+                const std::vector<V2> hull = convexHull(std::move(pts));
+                if (!hull.empty()) {
                     double per = 0;
-                    for (size_t i = 0; i + 1 < kk; ++i) per += std::hypot(hull[i + 1].x - hull[i].x, hull[i + 1].y - hull[i].y);
+                    for (size_t i = 0; i + 1 < hull.size(); ++i) per += std::hypot(hull[i + 1].x - hull[i].x, hull[i + 1].y - hull[i].y);
                     for (int i = 0; i < s.skirtLoops; ++i) skirtLen += per + 2 * kPi * (s.skirtDistance + i * sOut);
                 }
             }
@@ -1133,18 +1885,7 @@ PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress pro
             for (const FillSpec& f : specs) vol += fillLen[f.cls] * f.crossSection;
             est.volumeMm3 += vol * s.flowRatio;
 
-            // Keep this layer as "the layer below" for the next one.
-            if (!prevBox.empty())
-                for (int y = prevBox.y0; y < prevBox.y1; ++y) {
-                    std::fill(prevInside.begin() + (size_t)y * g.nx + prevBox.x0, prevInside.begin() + (size_t)y * g.nx + prevBox.x1, 0);
-                    std::fill(prevCls.begin() + (size_t)y * g.nx + prevBox.x0, prevCls.begin() + (size_t)y * g.nx + prevBox.x1, kEmpty);
-                }
-            for (int y = Y0; y < Y1; ++y) {
-                const size_t row = (size_t)y * g.nx;
-                std::copy(L.inside.begin() + row + X0, L.inside.begin() + row + X1, prevInside.begin() + row + X0);
-                std::copy(cls.begin() + row + X0, cls.begin() + row + X1, prevCls.begin() + row + X0);
-            }
-            prevBox = {X0, Y0, X1, Y1};
+            keepAsBelow(L, X0, Y0, X1, Y1);
         };
         PrintEstimate warmUp;
 
@@ -1154,7 +1895,6 @@ PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress pro
             // shells) and above (top shells).
             std::deque<Layer> win;  // win.front() is layer `first`
             int first = std::max(0, kStart - botN - 1), sliced = first;
-            auto zOf = [&](int k) { return k == 0 ? bb.min.z + h1 * 0.5 : bb.min.z + h1 + (k - 0.5) * h; };
             {
                 const double z0 = zOf(first);
                 next = (size_t)(std::upper_bound(order.begin(), order.end(), (float)z0, [&](float z, uint32_t t) { return z < tzmin[t]; }) - order.begin());

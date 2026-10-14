@@ -68,7 +68,63 @@ struct PrintEstimate {
     int travels = 0, retracts = 0;
 };
 
-PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress progress);
+// ---------------------------------------------------------------- printability findings
+// The printability check (print_check.h) runs the slicing pass with a report: each layer then
+// also records what could print badly. Nothing of this runs for a plain estimate.
+
+struct PrintReportParams {
+    float thinWidth = 0.42f;    // walls thinner than this are recorded (mm; the line width)
+    float holeDiameter = 2.f;   // round vertical holes narrower than this are recorded (mm)
+    float detailArea = 0.7f;    // outer contours smaller than this are recorded as details (mm²)
+    float plateArea = 2.f;      // smallest one-layer plate worth recording (mm²)
+    bool geometryOnly = true;   // skip the time and material model (the report doesn't need it)
+};
+
+// One thing found in one layer. Coordinates are model space (mm); `x, y` is the worst place
+// (thin walls) or the centre (everything else).
+struct LayerFinding {
+    enum Kind : uint8_t {
+        kThin = 0,   // a wall thinner than thinWidth; value: its typical thickness (mm), aux: length (mm)
+        kDetail,     // a whole outer contour smaller than detailArea; value: width (mm), aux: circularity
+        kHole,       // a round hole narrower than holeDiameter; value: diameter (mm), aux: circularity
+        kIsland,     // solid with nothing under it within the support angle's reach (starts in mid-air)
+        kOverhang,   // overhang beyond the support angle, held on one side; value: reach from the support (mm)
+        kBridge,     // overhang held on both sides; value: the span a slicer would bridge (mm)
+        kPlate,      // a new surface over air that is gone again in the next layer (one layer thick)
+        kVanish,     // a top surface with no slice under it (the material is thinner than a layer); value: at most this thick (mm)
+        kKinds
+    };
+    uint8_t kind = 0;
+    float value = 0, aux = 0;
+    float area = 0;               // mm²
+    float x = 0, y = 0;
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;  // bounding box
+    uint32_t triBegin = 0, triCount = 0;   // the model triangles it comes from, in LayerFindings::triangles (when known)
+};
+
+struct LayerFindings {
+    std::vector<LayerFinding> items;
+    std::vector<uint32_t> triangles;
+};
+
+struct PrintReport {
+    PrintReportParams params;
+    // Filled by estimatePrint:
+    double cell = 0;                    // raster cell size (mm); smaller features may be missed by raster-based findings
+    double bedZ = 0;                    // lowest point of the printed parts
+    std::vector<double> layerZ, layerH; // slice height (mid-layer) and thickness of each layer
+    std::vector<LayerFindings> layers;
+    double contactArea = 0;             // mm² of the first layer (what touches the bed)
+    std::vector<Vec2> footprint;        // convex hull of the first layer (counter-clockwise)
+};
+
+// With `report`, the layers also record printability findings (see PrintReport). With
+// report->params.geometryOnly the returned estimate only has `layers` and `supportAreaMm2`.
+PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress progress, PrintReport* report = nullptr);
+
+// Reads the settings from the flat layout the app sends (Estimate.kt floats() and ints()).
+// Returns false when the arrays are too short.
+bool readPrintSettings(PrintSettings& s, const float* f, size_t nf, const int32_t* n, size_t nn);
 
 // Flow cross-section of an extruded line (PrusaSlicer's rounded-rectangle model).
 inline float extrusionArea(float height, float width) { return height * (width - height * (1.f - kPi / 4.f)); }
