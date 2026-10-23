@@ -21,6 +21,21 @@ struct Hit {
     bool valid() const { return triangle != UINT32_MAX; }
 };
 
+// The point of a mesh closest to a query point, and which feature of the triangle it lies on
+// (needed to sign distances with the right pseudonormal).
+struct ClosestPoint {
+    enum Feature : int { kFace = 0, kVertex0 = 1, kVertex1 = 2, kVertex2 = 3, kEdge01 = 4, kEdge12 = 5, kEdge20 = 6 };
+    uint32_t triangle = UINT32_MAX;  // global triangle index
+    Vec3 point;
+    float distance = std::numeric_limits<float>::max();
+    int feature = kFace;  // kVertexK: corner k; kEdge01 + k: edge (k, k+1), as in TriangleAdjacency
+    bool valid() const { return triangle != UINT32_MAX; }
+};
+
+// Exact closest point on triangle abc to p (Ericson, Real-Time Collision Detection 5.1.5).
+// `feature` receives the ClosestPoint::Feature the point lies on.
+Vec3 closestOnTriangle(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c, int& feature);
+
 class PartBVH {
 public:
     struct Node {
@@ -37,6 +52,12 @@ public:
     bool intersect(const Model& m, const Ray& ray, float tMin, float tMax, Hit& hit) const {
         return intersect(m, ray, tMin, tMax, hit, [](uint32_t, float) { return true; });
     }
+    // Closest point of this part to `p` if it is nearer than `out.distance` (so several parts
+    // can be searched in turn); best-first traversal with exact point-triangle distances.
+    // Returns true when `out` was improved. Thread-safe.
+    bool closestPoint(const Model& m, const Vec3& p, ClosestPoint& out) const;
+    // Squared distance from p to this part's bounding box (0 inside); max float when empty.
+    float boundsDistance2(const Vec3& p) const;
     bool empty() const { return nodes_.empty(); }
 
 private:
@@ -50,6 +71,10 @@ public:
     void build(const Model& m, Progress progress);
     const PartBVH& part(size_t i) const { return parts_[i]; }
     size_t partCount() const { return parts_.size(); }
+    // Closest point of the whole model to `p` within `maxDist` (invalid result when nothing is
+    // that close). `hint`: a triangle that is probably close (e.g. the previous query's answer);
+    // it only speeds the search up. Thread-safe.
+    ClosestPoint closestPoint(const Model& m, const Vec3& p, float maxDist, uint32_t hint = UINT32_MAX) const;
 
 private:
     std::vector<PartBVH> parts_;

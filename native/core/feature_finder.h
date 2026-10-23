@@ -67,4 +67,29 @@ struct FeatureQuery {
 // Works without adjacency or edges too (it then falls back to a plane or a point).
 Feature findFeature(const Model& m, const TriangleAdjacency* adj, const EdgeGraph* edges, const FeatureQuery& q);
 
+class ModelBVH;
+
+// A round hole (a concave cylinder wall) found by scanning the whole model.
+struct HoleFeature {
+    int part = -1;
+    Vec3 center;          // middle of the wall on the axis
+    Vec3 axis;            // unit, from end a to end b
+    Vec3 a, b;            // where the wall starts and ends on the axis
+    float radius = 0;
+    float depth = 0;      // wall length along the axis
+    float fitError = 0;   // RMS distance of the wall's vertices from the fitted circle
+    float coverageDeg = 0;  // how much of the circle the wall goes round (> 180)
+    double area = 0;      // wall area
+    uint32_t triangles = 0;
+    int through = -1;     // 1 open at both ends, 0 closed at one or both ends, -1 not known
+};
+
+// Finds round holes: smooth wall patches (facets that meet along edges parallel to one axis, so
+// holes tessellated with 8 or more segments are found) that fit a circle within 2 % of the
+// radius, go more than half way round and face the axis. Coaxial pieces of one hole (split by a
+// cross hole or a groove) are merged. `adj` and `bvh` are optional (built or skipped when null);
+// with a BVH each hole is also classified as through or blind. Linear time; sorted by part,
+// then radius.
+std::vector<HoleFeature> findHoles(const Model& m, const TriangleAdjacency* adj, const ModelBVH* bvh, Progress progress);
+
 }  // namespace fsv

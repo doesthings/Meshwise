@@ -2,5 +2,122 @@
 <resources>
     <!-- Analyze > Compare -->
     <string name="compare_tab">Compare</string>
-    <string name="compare_help">Open another version of this model to line them up and see what changed.</string>
+    <string name="compare_title">Compare two versions</string>
+    <string name="compare_help">Open another version of this model — an older export, a remix or a reprint — to line them up and see what changed.</string>
+    <string name="compare_open">Open other version</string>
+    <string name="compare_open_another">Open another</string>
+    <string name="compare_wait_for_model">Wait for the model to finish loading, then open the other version.</string>
+    <string name="compare_close">Close comparison</string>
+
+    <!-- Progress -->
+    <string name="compare_stage_reading_file">Reading the file…</string>
+    <string name="compare_stage_reading">Reading %1$s…</string>
+    <string name="compare_stage_converting">Converting %1$s…</string>
+    <string name="compare_stage_unpacking">Unpacking %1$s…</string>
+    <string name="compare_stage_preparing">Preparing…</string>
+    <string name="compare_stage_lining_up">Lining up…</string>
+    <string name="compare_stage_measuring">Measuring…</string>
+    <string name="compare_progress">%1$d %%</string>
+
+    <!-- Errors -->
+    <string name="compare_failed">Could not compare the models: %1$s</string>
+    <string name="compare_open_failed">Could not open %1$s: %2$s</string>
+    <string name="compare_try_again">Try again</string>
+    <string name="compare_choose_another">Choose another file</string>
+
+    <!-- Headline -->
+    <string name="compare_same">No differences above ±%1$s</string>
+    <string name="compare_max">Largest differences</string>
+    <string name="compare_within">%1$s %% within ±%2$s</string>
+    <string name="compare_vs">vs %1$s</string>
+    <string name="compare_same_a11y">Comparison with %2$s finished: no differences above plus or minus %1$s.</string>
+    <string name="compare_max_a11y">Comparison with %3$s finished: up to %1$s of material added here and up to %2$s missing. %4$s percent of the surface is within plus or minus %5$s.</string>
+    <string name="compare_stale">The model changed since this comparison.</string>
+    <string name="compare_again">Compare again</string>
+
+    <!-- Views -->
+    <string name="compare_view_differences">Differences</string>
+    <string name="compare_view_overlay">Overlay</string>
+    <string name="compare_view_other">Other</string>
+    <string name="compare_view_overlay_help">The other version is the see-through shape. Where it shows outside this model, this model is missing material.</string>
+    <string name="compare_view_other_help">The other version on its own, coloured from this model\'s side: blue where it has material this model is missing, red where this model has more.</string>
+    <string name="compare_legend_missing">Missing here</string>
+    <string name="compare_legend_added">Added here</string>
+    <string name="compare_legend_a11y">Colour scale: blue where material is missing here, darkest at %1$s or more; grey within plus or minus %2$s; red where material is added here, darkest at %3$s or more.</string>
+
+    <!-- Tolerance and alignment -->
+    <string name="compare_tolerance">Tolerance</string>
+    <string name="compare_tolerance_help">Differences up to this count as the same.</string>
+    <string name="compare_align_moved">Lined up automatically</string>
+    <string name="compare_align_kept">The files already line up</string>
+    <string name="compare_align_file">Using file positions</string>
+    <string name="compare_align_fit">Fit: %1$s RMS</string>
+    <string name="compare_align_auto">Auto</string>
+    <string name="compare_align_file_short">File positions</string>
+    <string name="compare_mirrored">The other version looks mirrored. It is compared as it is, without mirroring.</string>
+    <string name="compare_units_inch">The other file looks like it is in inches. Scale it ×25.4?</string>
+    <string name="compare_units_cm">The other file looks like it is in centimetres. Scale it ×10?</string>
+    <string name="compare_units_other">The other file is about %1$s times larger than this one (different units?). Scale it ×%2$s?</string>
+    <string name="compare_scale_action">Scale ×%1$s</string>
+    <string name="compare_scaled">Other version scaled ×%1$s</string>
+    <string name="compare_scale_undo">Original size</string>
+
+    <!-- Changes -->
+    <string name="compare_changes">Changes</string>
+    <string name="compare_no_changes">No changes larger than ±%1$s.</string>
+    <string name="compare_added">+%1$s added</string>
+    <string name="compare_missing">−%1$s missing</string>
+    <string name="compare_change_volume">about %1$s</string>
+    <string name="compare_on_other">seen on the other version</string>
+    <string name="compare_near_top">near the top</string>
+    <string name="compare_near_bottom">near the bottom</string>
+    <string name="compare_near_front">near the front</string>
+    <string name="compare_near_back">near the back</string>
+    <string name="compare_near_left">near the left</string>
+    <string name="compare_near_right">near the right</string>
+    <string name="compare_near_middle">in the middle</string>
+    <string name="compare_more_changes">The %1$d largest of %2$d changes</string>
+    <string name="compare_change_a11y">Change %1$d: %2$s, %3$s</string>
+    <string name="compare_show_on_model">Show on the model</string>
+
+    <!-- Holes -->
+    <string name="compare_holes">Holes</string>
+    <string name="compare_hole_resized">Hole Ø%1$s → Ø%2$s (%3$s)</string>
+    <string name="compare_hole_moved">Hole moved %1$s</string>
+    <string name="compare_hole_depth">Hole depth %1$s → %2$s</string>
+    <string name="compare_hole_label">Ø%1$s → Ø%2$s</string>
+    <string name="compare_hole_new">New hole Ø%1$s</string>
+    <string name="compare_hole_removed">Hole removed Ø%1$s</string>
+    <string name="compare_hole_changed_word">Changed</string>
+    <string name="compare_hole_new_word">New</string>
+    <string name="compare_hole_removed_word">Removed</string>
+    <string name="compare_hole_through">goes through</string>
+    <string name="compare_hole_blind">blind</string>
+    <string name="compare_hole_moved_short">moved %1$s</string>
+    <string name="compare_hole_depth_short">depth %1$s → %2$s</string>
+    <plurals name="compare_holes_same">
+        <item quantity="one">%d hole unchanged</item>
+        <item quantity="other">%d holes unchanged</item>
+    </plurals>
+    <plurals name="compare_holes_all_same">
+        <item quantity="one">The hole is unchanged</item>
+        <item quantity="other">All %d holes are unchanged</item>
+    </plurals>
+
+    <!-- Size and volume -->
+    <string name="compare_size">Size and volume</string>
+    <string name="compare_col_this">This</string>
+    <string name="compare_col_other">Other</string>
+    <string name="compare_col_change">Change</string>
+    <string name="compare_row_x">X (%1$s)</string>
+    <string name="compare_row_y">Y (%1$s)</string>
+    <string name="compare_row_z">Z (%1$s)</string>
+    <string name="compare_row_volume">Volume (%1$s)</string>
+    <string name="compare_row_area">Area (%1$s)</string>
+    <string name="compare_row_triangles">Triangles</string>
+    <string name="compare_row_a11y">%1$s: this %2$s, other %3$s, change %4$s</string>
+    <string name="compare_size_note">Sizes are measured after lining up.</string>
+    <string name="compare_not_watertight_this">This model is not watertight, so its volume is approximate.</string>
+    <string name="compare_not_watertight_other">The other version is not watertight, so its volume is approximate.</string>
+    <string name="compare_not_watertight_both">Neither model is watertight, so the volumes are approximate.</string>
 </resources>
