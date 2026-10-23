@@ -612,6 +612,57 @@ FSV_TEST("repair: the scan agrees with the repair") {
     CHECK(s.problemTriangles == r.problemTriangles);
 }
 
+FSV_TEST("repair: a randomly damaged sphere comes out closed") {
+    // Faces deleted, turned and doubled at random: holes that touch at corners, turned
+    // faces next to holes, duplicates next to both.
+    auto s = sphere({0, 0, 0}, 10, 40, 60);
+    const size_t n = s.size() / 9;
+    uint32_t seed = 12345;
+    auto rnd = [&]() {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 8) % 1000;
+    };
+    std::vector<float> t;
+    std::vector<float> extra;
+    for (size_t i = 0; i < n; ++i) {
+        std::vector<float> f(s.begin() + i * 9, s.begin() + i * 9 + 9);
+        const uint32_t r = rnd();
+        if (r < 40) continue;                    // 4 % deleted
+        if (r < 80) f = flipTris(f, {0});        // 4 % turned
+        if (r >= 990) extra.insert(extra.end(), f.begin(), f.end());  // 1 % doubled
+        t.insert(t.end(), f.begin(), f.end());
+    }
+    t.insert(t.end(), extra.begin(), extra.end());
+    auto m = stl(t);
+    RepairResult r = repair(*m, kRepairAll);
+    const Model& o = out(r, *m);
+    CHECK(clean(o));
+    CHECK(r.watertight);
+    CHECK(o.totalVolume() > 0);
+    auto full = stl(s);
+    CHECK(std::fabs(o.totalVolume() - full->totalVolume()) < 0.02 * full->totalVolume());
+    checkIdempotent(r, kRepairAll);
+}
+
+FSV_TEST("repair: an unwelded triangle soup is stitched into a closed box") {
+    // Every triangle has its own slightly-off copies of the corners (a bad exporter).
+    auto box = gridBox({0, 0, 0}, {10, 10, 10}, 3);
+    uint32_t seed = 7;
+    for (float& v : box) {
+        seed = seed * 1664525u + 1013904223u;
+        v += ((float)((seed >> 8) % 1000) / 1000.f - 0.5f) * 2e-4f;
+    }
+    auto m = stl(box);
+    CHECK(check(*m).open > 0);
+    RepairResult r = repair(*m);
+    const Model& o = out(r, *m);
+    CHECK(clean(o));
+    CHECK(r.watertight);
+    CHECK(o.triangleCount() == box.size() / 9);
+    CHECK_NEAR(o.totalVolume(), 1000.0, 1.0);
+    checkIdempotent(r);
+}
+
 FSV_TEST("repair: cancelling stops with CancelledError") {
     auto m = stl(dropTris(gridBox({0, 0, 0}, {10, 10, 10}, 40), {5}));
     for (float at : {0.05f, 0.3f, 0.7f}) {
