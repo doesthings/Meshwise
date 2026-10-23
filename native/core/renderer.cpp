@@ -87,7 +87,83 @@ Vec3 viewToWorld(const FrameParams& f, const Vec3& d) {
     return normalize(f.right * d.x + f.up * d.y - f.forward * d.z);
 }
 
+// Vertex layout of the shown model and the overlay (24 bytes): position, normal as
+// 2_10_10_10, RGBA colour, part id. Attribute 4 (scalars) lives in a buffer of its own.
+struct GpuVertex { float p[3]; uint32_t n; uint32_t c; uint16_t part; uint16_t pad; };
+static_assert(sizeof(GpuVertex) == 24, "vertex layout");
+
+std::vector<GpuVertex> packVertices(const Model& m) {
+    const size_t nv = m.vertexCount();
+    std::vector<GpuVertex> verts(nv);
+    const bool colors = !m.colors.empty();
+    for (size_t i = 0; i < nv; ++i) {
+        GpuVertex& v = verts[i];
+        v.p[0] = m.positions[3 * i];
+        v.p[1] = m.positions[3 * i + 1];
+        v.p[2] = m.positions[3 * i + 2];
+        v.n = packNormal(m.normals[3 * i], m.normals[3 * i + 1], m.normals[3 * i + 2]);
+        v.c = colors ? m.colors[i] : 0xFFFFFFFFu;
+        v.part = m.partIds[i];
+        v.pad = 0;
+    }
+    return verts;
+}
+
+// Points the bound vertex array at `vbo`: position and part always, normal and colour when
+// `surface` (scalars start disabled at the constant 0).
+void bindVertexLayout(GLuint vbo, bool surface) {
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(GpuVertex), (void*)0);
+    glEnableVertexAttribArray(3);
+    glVertexAttribIPointer(3, 1, GL_UNSIGNED_SHORT, sizeof(GpuVertex), (void*)20);
+    if (!surface) return;
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 4, GL_INT_2_10_10_10_REV, GL_TRUE, sizeof(GpuVertex), (void*)12);
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(GpuVertex), (void*)16);
+    glDisableVertexAttribArray(4);
+    glVertexAttrib1f(4, 0.f);
+}
+
+// The Deviation colours for the mesh shader, from the constants in renderer.h (integers, so the
+// text does not depend on the C locale).
+std::string deviationDefines() {
+    auto vec = [](uint32_t rgb) {
+        return "(vec3(" + std::to_string((rgb >> 16) & 255u) + ".0, " + std::to_string((rgb >> 8) & 255u) + ".0, " +
+               std::to_string(rgb & 255u) + ".0) / 255.0)";
+    };
+    using namespace deviation;
+    return "#define DEV_NEUTRAL " + vec(kNeutral) + "\n#define DEV_ADD_NEAR " + vec(kAddedNear) + "\n#define DEV_ADD_FAR " +
+           vec(kAddedFar) + "\n#define DEV_ADD_BEYOND " + vec(kAddedBeyond) + "\n#define DEV_MISS_NEAR " + vec(kMissingNear) +
+           "\n#define DEV_MISS_FAR " + vec(kMissingFar) + "\n#define DEV_MISS_BEYOND " + vec(kMissingBeyond) + "\n";
+}
+
+// Places the overlay: its 4x4 model matrix, the matrix for its normals and whether it mirrors
+// (which turns its triangles' winding around).
+void overlayTransform(const float a[12], Mat4& model, float normal[9], bool& mirrored) {
+    model = Mat4::identity();
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 4; ++c) model.at(r, c) = a[r * 4 + c];
+    const Vec3 r0(a[0], a[1], a[2]), r1(a[4], a[5], a[6]), r2(a[8], a[9], a[10]);
+    const float det = dot(r0, cross(r1, r2));
+    mirrored = det < 0.f;
+    static const float kId[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    std::memcpy(normal, kId, sizeof(kId));
+    if (!(std::fabs(det) > 1e-30f) || !std::isfinite(det)) return;
+    // Inverse transpose = cofactors / det; the shader normalises, so only det's sign matters.
+    const Vec3 c[3] = {cross(r1, r2), cross(r2, r0), cross(r0, r1)};  // rows of the cofactor matrix
+    const float s = det < 0.f ? -1.f : 1.f;
+    for (int row = 0; row < 3; ++row)
+        for (int col = 0; col < 3; ++col) normal[col * 3 + row] = c[row][col] * s;
+}
+
 }  // namespace
+
+bool Renderer::ShadowKey::operator==(const ShadowKey& o) const {
+    return main == o.main && overlay == o.overlay && overlayGen == o.overlayGen &&
+           std::memcmp(affine, o.affine, sizeof(affine)) == 0;
+}
 
 GLint Renderer::Program::loc(const char* name) {
     auto it = locs.find(name);
@@ -99,8 +175,9 @@ GLint Renderer::Program::loc(const char* name) {
 
 bool Renderer::init() {
     ready_ = false;
-    mesh_[0] = Program{buildProgram(shaders::kMeshVS, shaders::kMeshFS, "", "mesh"), {}};
-    mesh_[1] = Program{buildProgram(shaders::kMeshVS, shaders::kMeshFS, "#define CLIP 1", "mesh-clip"), {}};
+    const std::string dev = deviationDefines();
+    mesh_[0] = Program{buildProgram(shaders::kMeshVS, shaders::kMeshFS, dev, "mesh"), {}};
+    mesh_[1] = Program{buildProgram(shaders::kMeshVS, shaders::kMeshFS, "#define CLIP 1\n" + dev, "mesh-clip"), {}};
     depth_ = Program{buildProgram(shaders::kDepthVS, shaders::kDepthFS, "", "depth"), {}};
     line_ = Program{buildProgram(shaders::kLineVS, shaders::kLineFS, "", "line"), {}};
     grid_ = Program{buildProgram(shaders::kGridVS, shaders::kGridFS, "", "grid"), {}};
@@ -176,6 +253,8 @@ void Renderer::invalidate() {
 }
 
 void Renderer::release() {
+    clearHighlight();
+    clearOverlay();
     clearModel();
     for (Program* p : {&mesh_[0], &mesh_[1], &depth_, &line_, &grid_, &bg_, &plane_})
         if (p->id) glDeleteProgram(p->id);
@@ -190,6 +269,7 @@ void Renderer::release() {
 }
 
 void Renderer::clearModel() {
+    dropHighlightVao(0);  // it reads the vertex buffer deleted below
     if (vao_) glDeleteVertexArrays(1, &vao_);
     if (vbo_) glDeleteBuffers(1, &vbo_);
     if (ibo_) glDeleteBuffers(1, &ibo_);
@@ -208,38 +288,17 @@ void Renderer::clearModel() {
 
 void Renderer::uploadModel(const Model& m) {
     clearModel();
-    const size_t nv = m.vertexCount();
-    vertexCount_ = (uint32_t)nv;
-    struct V { float p[3]; uint32_t n; uint32_t c; uint16_t part; uint16_t pad; };
-    static_assert(sizeof(V) == 24, "vertex layout");
-    std::vector<V> verts(nv);
-    const bool colors = !m.colors.empty();
-    for (size_t i = 0; i < nv; ++i) {
-        V& v = verts[i];
-        v.p[0] = m.positions[3 * i];
-        v.p[1] = m.positions[3 * i + 1];
-        v.p[2] = m.positions[3 * i + 2];
-        v.n = packNormal(m.normals[3 * i], m.normals[3 * i + 1], m.normals[3 * i + 2]);
-        v.c = colors ? m.colors[i] : 0xFFFFFFFFu;
-        v.part = m.partIds[i];
-        v.pad = 0;
+    vertexCount_ = (uint32_t)m.vertexCount();
+    {
+        const std::vector<GpuVertex> verts = packVertices(m);
+        glGenVertexArrays(1, &vao_);
+        glGenBuffers(1, &vbo_);
+        glGenBuffers(1, &ibo_);
+        glBindVertexArray(vao_);
+        glBindBuffer(GL_ARRAY_BUFFER, vbo_);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(verts.size() * sizeof(GpuVertex)), verts.data(), GL_STATIC_DRAW);
     }
-    glGenVertexArrays(1, &vao_);
-    glGenBuffers(1, &vbo_);
-    glGenBuffers(1, &ibo_);
-    glBindVertexArray(vao_);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(verts.size() * sizeof(V)), verts.data(), GL_STATIC_DRAW);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(V), (void*)0);
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 4, GL_INT_2_10_10_10_REV, GL_TRUE, sizeof(V), (void*)12);
-    glEnableVertexAttribArray(2);
-    glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(V), (void*)16);
-    glEnableVertexAttribArray(3);
-    glVertexAttribIPointer(3, 1, GL_UNSIGNED_SHORT, sizeof(V), (void*)20);
-    glDisableVertexAttribArray(4);
-    glVertexAttrib1f(4, 0.f);
+    bindVertexLayout(vbo_, true);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo_);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(m.indices.size() * 4), m.indices.data(), GL_STATIC_DRAW);
     glBindVertexArray(0);
@@ -250,15 +309,101 @@ void Renderer::uploadModel(const Model& m) {
         glGenVertexArrays(1, &lineVao_[i]);
         glGenBuffers(1, &lineIbo_[i]);
         glBindVertexArray(lineVao_[i]);
-        glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-        glEnableVertexAttribArray(0);
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(V), (void*)0);
-        glEnableVertexAttribArray(3);
-        glVertexAttribIPointer(3, 1, GL_UNSIGNED_SHORT, sizeof(V), (void*)20);
+        bindVertexLayout(vbo_, false);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, lineIbo_[i]);
     }
     glBindVertexArray(0);
     shadowDirty_ = true;
+}
+
+void Renderer::uploadOverlay(const Model& m) {
+    clearOverlay();
+    if (m.indices.empty() || m.vertexCount() == 0) return;
+    ovVertexCount_ = (uint32_t)m.vertexCount();
+    {
+        const std::vector<GpuVertex> verts = packVertices(m);
+        glGenVertexArrays(1, &ovVao_);
+        glGenBuffers(1, &ovVbo_);
+        glGenBuffers(1, &ovIbo_);
+        glBindVertexArray(ovVao_);
+        glBindBuffer(GL_ARRAY_BUFFER, ovVbo_);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(verts.size() * sizeof(GpuVertex)), verts.data(), GL_STATIC_DRAW);
+    }
+    bindVertexLayout(ovVbo_, true);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ovIbo_);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(m.indices.size() * 4), m.indices.data(), GL_STATIC_DRAW);
+    glBindVertexArray(0);
+    ovCount_ = (uint32_t)m.indices.size();
+    ++ovGeneration_;
+}
+
+void Renderer::clearOverlay() {
+    dropHighlightVao(1);
+    if (ovVao_) glDeleteVertexArrays(1, &ovVao_);
+    GLuint bufs[] = {ovVbo_, ovIbo_, ovScalarVbo_};
+    for (GLuint b : bufs)
+        if (b) glDeleteBuffers(1, &b);
+    ovVao_ = ovVbo_ = ovIbo_ = ovScalarVbo_ = 0;
+    ovCount_ = ovVertexCount_ = 0;
+    ovScalars_ = false;
+}
+
+void Renderer::uploadOverlayScalars(const std::vector<float>& s) {
+    if (!ovVao_ || s.size() != ovVertexCount_) return;
+    if (!ovScalarVbo_) glGenBuffers(1, &ovScalarVbo_);
+    glBindVertexArray(ovVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, ovScalarVbo_);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(s.size() * 4), s.data(), GL_STATIC_DRAW);
+    glEnableVertexAttribArray(4);
+    glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, 4, nullptr);
+    glBindVertexArray(0);
+    ovScalars_ = true;
+}
+
+void Renderer::clearOverlayScalars() {
+    if (!ovVao_) return;
+    glBindVertexArray(ovVao_);
+    glDisableVertexAttribArray(4);
+    glVertexAttrib1f(4, 0.f);
+    glBindVertexArray(0);
+    if (ovScalarVbo_) glDeleteBuffers(1, &ovScalarVbo_);
+    ovScalarVbo_ = 0;
+    ovScalars_ = false;
+}
+
+void Renderer::uploadHighlight(const std::vector<uint32_t>& indices, bool onMain, bool onOverlay) {
+    clearHighlight();
+    const bool owner[2] = {onMain && vao_ != 0, onOverlay && ovVao_ != 0};
+    if (indices.empty() || (!owner[0] && !owner[1])) return;
+    glGenBuffers(1, &hlIbo_);
+    bool filled = false;
+    for (int i = 0; i < 2; ++i) {
+        if (!owner[i]) continue;
+        glGenVertexArrays(1, &hlVao_[i]);
+        glBindVertexArray(hlVao_[i]);
+        bindVertexLayout(i == 0 ? vbo_ : ovVbo_, true);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, hlIbo_);
+        if (!filled) {
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(indices.size() * 4), indices.data(), GL_STATIC_DRAW);
+            filled = true;
+        }
+    }
+    glBindVertexArray(0);
+    hlCount_ = (uint32_t)indices.size();
+}
+
+void Renderer::clearHighlight() {
+    dropHighlightVao(0);
+    dropHighlightVao(1);
+}
+
+void Renderer::dropHighlightVao(int i) {
+    if (hlVao_[i]) glDeleteVertexArrays(1, &hlVao_[i]);
+    hlVao_[i] = 0;
+    if (hlVao_[0] || hlVao_[1]) return;
+    if (hlIbo_) glDeleteBuffers(1, &hlIbo_);
+    hlIbo_ = 0;
+    hlCount_ = 0;
 }
 
 void Renderer::uploadLines(LineSet set, const std::vector<uint32_t>& lines) {
@@ -332,8 +477,8 @@ Vec4 Renderer::sectionPlaneEquation(const RenderOptions& o) {
     return Vec4(n, w);
 }
 
-void Renderer::renderShadowMap(const FrameParams& f) {
-    if (!shadowFbo_ || !indexCount_) return;
+void Renderer::renderShadowMap(const FrameParams& f, const ShadowKey& casters) {
+    if (!shadowFbo_) return;
     Vec3 c = f.bounds.center();
     float r = std::max(1e-3f, f.bounds.radius());
     Vec3 ls = normalize(Vec3(0.35f, 0.25f, 1.0f));
@@ -356,8 +501,22 @@ void Renderer::renderShadowMap(const FrameParams& f) {
     glUseProgram(depth_.id);
     glUniformMatrix4fv(depth_.loc("uViewProj"), 1, GL_FALSE, lightViewProj_.m);
     bindPartTex(depth_, 0);
-    glBindVertexArray(vao_);
-    glDrawElements(GL_TRIANGLES, (GLsizei)indexCount_, GL_UNSIGNED_INT, nullptr);
+    if (casters.main && indexCount_) {
+        glUniform1i(depth_.loc("uOverlay"), 0);
+        glBindVertexArray(vao_);
+        glDrawElements(GL_TRIANGLES, (GLsizei)indexCount_, GL_UNSIGNED_INT, nullptr);
+    }
+    if (casters.overlay && ovCount_) {
+        // Standing in for the hidden model (the shadow pass does not cull, so mirroring is moot).
+        Mat4 model;
+        float normal[9];
+        bool mirrored;
+        overlayTransform(casters.affine, model, normal, mirrored);
+        glUniform1i(depth_.loc("uOverlay"), 1);
+        glUniformMatrix4fv(depth_.loc("uModel"), 1, GL_FALSE, model.m);
+        glBindVertexArray(ovVao_);
+        glDrawElements(GL_TRIANGLES, (GLsizei)ovCount_, GL_UNSIGNED_INT, nullptr);
+    }
     glBindVertexArray(0);
     glDisable(GL_POLYGON_OFFSET_FILL);
     shadowDirty_ = false;
@@ -379,6 +538,19 @@ void Renderer::setLights(Program& p, const FrameParams& f, const RenderOptions& 
 }
 
 void Renderer::drawMesh(Program& p, const FrameParams& f, const RenderOptions& o, int pass, int capPass) {
+    MeshDraw d;
+    d.vao = vao_;
+    d.count = indexCount_;
+    d.pass = pass;
+    d.capPass = capPass;
+    d.mode = (int)o.mode;
+    // Scalar modes without scalars for this model fall back to plain shading.
+    if ((d.mode == 1 || d.mode == 2 || d.mode == 5) && !hasScalars_) d.mode = 0;
+    drawSurface(p, f, o, d);
+}
+
+void Renderer::drawSurface(Program& p, const FrameParams& f, const RenderOptions& o, const MeshDraw& d) {
+    if (!d.vao || !d.count) return;
     glUseProgram(p.id);
     glUniformMatrix4fv(p.loc("uViewProj"), 1, GL_FALSE, f.viewProj.m);
     glUniform3f(p.loc("uCamPos"), f.eye.x, f.eye.y, f.eye.z);
@@ -388,23 +560,117 @@ void Renderer::drawMesh(Program& p, const FrameParams& f, const RenderOptions& o
     glUniform1i(p.loc("uOrtho"), f.ortho ? 1 : 0);
     setLights(p, f, o);
     glUniform1f(p.loc("uExposure"), o.exposure);
-    int mode = (int)o.mode;
-    if ((mode == 1 || mode == 2) && !hasScalars_) mode = 0;
-    glUniform1i(p.loc("uMode"), mode);
+    glUniform1i(p.loc("uMode"), d.mode);
     glUniform4f(p.loc("uScalarRange"), o.scalarMin, o.scalarMax, o.threshold, 0.f);
     glUniform1f(p.loc("uOverhangSin"), std::sin(o.overhangAngle * kPi / 180.f));
     glUniform1f(p.loc("uBedZ"), f.groundZ + std::max(1e-3f, f.bounds.radius() * 2e-4f));
     glUniform3f(p.loc("uSelectColor"), colR(o.selectColor), colG(o.selectColor), colB(o.selectColor));
-    glUniform1i(p.loc("uPass"), pass);
+    glUniform1i(p.loc("uPass"), d.pass);
     Vec4 plane = sectionPlaneEquation(o);
     glUniform4f(p.loc("uClipPlane"), plane.x, plane.y, plane.z, plane.w);
     glUniform1f(p.loc("uHatchSpacing"), std::max({1e-4f, f.bounds.radius() * 0.02f, f.worldPerPixel * 9.f}));
     glUniform1i(p.loc("uHatch"), o.hatch ? 1 : 0);
-    glUniform1i(p.loc("uCapPass"), capPass);
+    glUniform1i(p.loc("uCapPass"), d.capPass);
+    glUniform1i(p.loc("uDraw"), d.kind);
+    glUniform4fv(p.loc("uTint"), 1, d.tint);
+    glUniform1i(p.loc("uOverlay"), d.overlay ? 1 : 0);
+    if (d.overlay) {
+        const uint32_t c = f.extras.overlayRgba;
+        glUniformMatrix4fv(p.loc("uModel"), 1, GL_FALSE, ovXf_.model.m);
+        glUniformMatrix3fv(p.loc("uNormalMat"), 1, GL_FALSE, ovXf_.normal);
+        glUniform4f(p.loc("uOvColor"), colR(c), colG(c), colB(c), colA(c));
+        glUniform4f(p.loc("uOvMaterial"), 0.6f, 0.f, (float)kPartVisible, 0.f);
+    }
+    // Depth bias along the view ray for surfaces that coincide with the shown model: about two
+    // pixels at that depth, and never less than a tiny fraction of the scene.
+    float bias[3] = {0, 0, 0};
+    if (d.bias != 0.f) {
+        const float floor = std::max(f.bounds.radius() * 2e-4f, 1e-6f);
+        const float px = 2.f * f.worldPerPixel;
+        bias[0] = f.ortho ? std::max(floor, px) : floor;
+        bias[1] = f.ortho ? 0.f : px / std::max(f.targetDistance, 1e-6f);
+        bias[2] = d.bias;
+    }
+    glUniform3fv(p.loc("uBias"), 1, bias);
     bindPartTex(p, 0);
-    glBindVertexArray(vao_);
-    glDrawElements(GL_TRIANGLES, (GLsizei)indexCount_, GL_UNSIGNED_INT, nullptr);
+    glBindVertexArray(d.vao);
+    glDrawElements(GL_TRIANGLES, (GLsizei)d.count, GL_UNSIGNED_INT, nullptr);
     glBindVertexArray(0);
+}
+
+// The overlay, opaque. The section cut applies but draws no caps: the overlay is often an open
+// or inside-out mesh (the model before a repair), where caps would be wrong; through the cut its
+// inside shows, tinted like any face seen from behind.
+void Renderer::drawSolidOverlay(const FrameParams& f, const RenderOptions& o, float bias) {
+    MeshDraw d;
+    d.vao = ovVao_;
+    d.count = ovCount_;
+    d.pass = 2;  // no cap passes
+    d.kind = kDrawSolid;
+    d.mode = (o.mode == ShadingMode::Deviation && ovScalars_) ? 5 : 0;
+    d.overlay = true;
+    d.bias = bias;
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    if (ovXf_.mirrored) glFrontFace(GL_CW);
+    drawSurface(mesh_[o.section ? 1 : 0], f, o, d);
+    glFrontFace(GL_CCW);
+}
+
+// The overlay as a see-through ghost: back faces, then front faces (culled passes keep the
+// blending in order), more opaque towards its outline (fresnel). It is depth-tested against the
+// shown model, so it shows where it sticks out of it; where the two coincide, a small depth
+// bias lets the shown model win (no z-fighting between two copies of the same surface).
+void Renderer::drawGhostOverlay(const FrameParams& f, const RenderOptions& o, bool mainShown) {
+    const float alpha = std::clamp(colA(f.extras.overlayRgba), 0.15f, 0.85f);
+    MeshDraw d;
+    d.vao = ovVao_;
+    d.count = ovCount_;
+    d.pass = 1;
+    d.kind = kDrawGhost;
+    d.mode = (o.mode == ShadingMode::Deviation && ovScalars_) ? 5 : 0;
+    d.overlay = true;
+    d.bias = mainShown ? 1.f : 0.f;
+    d.tint[3] = alpha;
+    Program& p = mesh_[o.section ? 1 : 0];
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDepthFunc(GL_LEQUAL);
+    glEnable(GL_CULL_FACE);
+    glFrontFace(ovXf_.mirrored ? GL_CW : GL_CCW);
+    glCullFace(GL_FRONT);
+    drawSurface(p, f, o, d);
+    glCullFace(GL_BACK);
+    drawSurface(p, f, o, d);
+    glDisable(GL_CULL_FACE);
+    glFrontFace(GL_CCW);
+}
+
+// Tints the highlighted triangles over their owner (drawn already): depth-tested against it,
+// pulled slightly forward, blended in the highlight colour with a little shading.
+void Renderer::drawHighlight(const FrameParams& f, const RenderOptions& o, bool onOverlay, float bias) {
+    const uint32_t c = f.extras.highlightRgba;
+    MeshDraw d;
+    d.vao = hlVao_[onOverlay ? 1 : 0];
+    d.count = hlCount_;
+    d.pass = 2;
+    d.kind = kDrawHighlight;
+    d.overlay = onOverlay;
+    d.bias = bias;
+    d.tint[0] = colR(c);
+    d.tint[1] = colG(c);
+    d.tint[2] = colB(c);
+    d.tint[3] = colA(c);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_FALSE);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(-1.f, -1.f);
+    if (onOverlay && ovXf_.mirrored) glFrontFace(GL_CW);
+    drawSurface(mesh_[o.section ? 1 : 0], f, o, d);
+    glFrontFace(GL_CCW);
+    glDisable(GL_POLYGON_OFFSET_FILL);
 }
 
 void Renderer::drawLines(LineSet set, const FrameParams& f, const RenderOptions& o, const float color[4], float width,
@@ -428,7 +694,7 @@ void Renderer::drawLines(LineSet set, const FrameParams& f, const RenderOptions&
     glLineWidth(1.f);
 }
 
-void Renderer::drawGrid(const FrameParams& f, const RenderOptions& o) {
+void Renderer::drawGrid(const FrameParams& f, const RenderOptions& o, bool shadows) {
     const BackgroundPreset bg = backgroundFor(o);
     Vec3 c = f.bounds.center();
     float r = std::max(1e-3f, f.bounds.radius());
@@ -460,7 +726,7 @@ void Renderer::drawGrid(const FrameParams& f, const RenderOptions& o) {
         glUniform1f(grid_.loc("uFloorAlpha"), 0.025f);
         glUniform1f(grid_.loc("uShadowStrength"), 0.38f);
     }
-    glUniform1i(grid_.loc("uShadows"), (o.shadows && shadowFbo_) ? 1 : 0);
+    glUniform1i(grid_.loc("uShadows"), (o.shadows && shadows && shadowFbo_) ? 1 : 0);
     glUniformMatrix4fv(grid_.loc("uLightViewProj"), 1, GL_FALSE, lightViewProj_.m);
     glUniform1f(grid_.loc("uShadowTexel"), 1.f / (float)shadowSize_);
     glUniform3f(grid_.loc("uCamPos"), f.eye.x, f.eye.y, f.eye.z);
@@ -563,8 +829,35 @@ void Renderer::drawSectionPlane(const FrameParams& f, const RenderOptions& o) {
 
 void Renderer::render(const FrameParams& f, const RenderOptions& o, GLuint targetFbo) {
     if (!ready_) return;
-    if (o.shadows && shadowDirty_ && indexCount_) renderShadowMap(f);
-    else if (shadowDirty_ && !o.shadows) { /* render lazily when re-enabled */ }
+    const SceneExtras& x = f.extras;
+    const bool main = indexCount_ && !x.hideMain;
+    const bool overlay = x.overlay && ovCount_;
+    const bool solidOverlay = overlay && x.overlayStyle == 1;
+    if (overlay) overlayTransform(x.overlayAffine, ovXf_.model, ovXf_.normal, ovXf_.mirrored);
+
+    // Shadow casters: the shown model, or a solid overlay standing in for it while it is hidden.
+    // The map is kept until they (or the scene) change; it is rendered lazily while shadows are off.
+    ShadowKey casters;
+    casters.main = main;
+    casters.overlay = solidOverlay && !main;
+    if (casters.overlay) {
+        casters.overlayGen = ovGeneration_;
+        std::memcpy(casters.affine, x.overlayAffine, sizeof(casters.affine));
+    }
+    if (!(casters == shadowKey_)) {
+        shadowKey_ = casters;
+        shadowDirty_ = true;
+    }
+    const bool anyCaster = casters.main || casters.overlay;
+    if (o.shadows && shadowDirty_ && anyCaster) renderShadowMap(f, casters);
+
+    // The highlight goes over whichever of its owners is shown.
+    int highlightOn = -1;  // 0 the shown model, 1 the overlay
+    if (x.highlight && hlCount_) {
+        if (hlVao_[0] && main) highlightOn = 0;
+        else if (hlVao_[1] && overlay) highlightOn = 1;
+    }
+    const float overlayBias = main ? 1.f : 0.f;  // the shown model wins where they coincide
 
     glBindFramebuffer(GL_FRAMEBUFFER, targetFbo);
     glViewport(0, 0, f.width, f.height);
@@ -583,8 +876,8 @@ void Renderer::render(const FrameParams& f, const RenderOptions& o, GLuint targe
         drawBackground(o);
     }
 
-    const bool lines = indexCount_ && (o.edges || o.wireframe);
-    if (indexCount_) {
+    const bool lines = main && (o.edges || o.wireframe);
+    if (main) {
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
         glDepthMask(GL_TRUE);
@@ -608,10 +901,13 @@ void Renderer::render(const FrameParams& f, const RenderOptions& o, GLuint targe
         }
         glDisable(GL_POLYGON_OFFSET_FILL);
     }
+    if (solidOverlay) drawSolidOverlay(f, o, overlayBias);
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(GL_FALSE);
+    if (highlightOn == 0) drawHighlight(f, o, false, 0.f);
+    else if (highlightOn == 1 && solidOverlay) drawHighlight(f, o, true, overlayBias);
     const BackgroundPreset bg = backgroundFor(o);
     if (lines) {
         if (o.wireframe) {
@@ -626,14 +922,18 @@ void Renderer::render(const FrameParams& f, const RenderOptions& o, GLuint targe
     if (o.grid) {
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LEQUAL);
-        drawGrid(f, o);
+        drawGrid(f, o, anyCaster);
     }
-    if (indexCount_ && anyGhost_) {
+    if (main && anyGhost_) {
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LEQUAL);
         drawMesh(mesh_[o.section ? 1 : 0], f, o, 1);
     }
-    if (indexCount_ && o.openEdges) {
+    if (overlay && !solidOverlay) {
+        drawGhostOverlay(f, o, main);
+        if (highlightOn == 1) drawHighlight(f, o, true, overlayBias);
+    }
+    if (main && o.openEdges) {
         float red[4] = {1.f, 0.18f, 0.15f, 0.95f};
         float orange[4] = {1.f, 0.62f, 0.1f, 0.95f};
         drawLines(LineSet::Open, f, o, red, 2.5f * o.lineScale, false, 0.f);
