@@ -401,6 +401,9 @@ double runIcp(const Model& a, const CompareMesh& ma, const std::vector<Sample>& 
     std::vector<uint32_t> idx;
     idx.reserve(n);
     double prevRms = std::numeric_limits<double>::max(), rms = prevRms;
+    // Converged when the fit stops improving: relative to the RMS, with a floor far below
+    // anything printable (otherwise identical copies keep chasing rounding noise).
+    const double floor = 1e-7 * std::max(1e-3, (double)length(a.bounds.size()));
     auto pairUp = [&](size_t b, size_t e) {
         for (size_t i = b; i < e; ++i) {
             pm[i] = xf.apply(src[i].p);
@@ -439,7 +442,7 @@ double runIcp(const Model& a, const CompareMesh& ma, const std::vector<Sample>& 
         rms = std::sqrt(ss / (double)k);
         for (double& v : c) v /= (double)k;
         if (progress) progress->report((float)(it + 1) / (float)iterations);
-        if (it == iterations - 1 || std::fabs(prevRms - rms) <= 1e-6 * std::max(rms, 1e-12)) break;
+        if (it == iterations - 1 || std::fabs(prevRms - rms) <= 1e-5 * rms + floor) break;
         prevRms = rms;
         // Minimise sum(((dR (p - c) + c + v) - q) . n)^2 with dR ~ I + [w]x.
         double A[6][6] = {}, bb[6] = {};
@@ -570,7 +573,7 @@ Xf alignAuto(const Model& a, const CompareMesh& ma, const Model& b, const Compar
     parallelEach(cands.size(), [&](size_t i) {
         double sum = 0;
         for (const Sample& smp : coarse) {
-            ClosestPoint c = ma.bvh->closestPoint(a, cands[i].xf.apply(smp.p), kInf);
+            ClosestPoint c = ma.bvh->closestPoint(a, cands[i].xf.apply(smp.p), (float)cap);
             const double d = c.valid() ? std::min((double)c.distance, cap) : cap;
             sum += d * d;
         }
@@ -605,12 +608,14 @@ Xf alignAuto(const Model& a, const CompareMesh& ma, const Model& b, const Compar
             off += d > tol ? 1 : 0;
             ++n;
         };
+        // Distances beyond the cap count as the cap, so the searches can stop there.
         for (const Sample& smp : mid) {
-            ClosestPoint q = ma.bvh->closestPoint(a, c.xf.apply(smp.p), kInf);
+            ClosestPoint q = ma.bvh->closestPoint(a, c.xf.apply(smp.p), (float)cap);
             add(q.valid() ? q.distance : cap);
         }
+        const float capB = (float)(cap / c.xf.s);
         for (const Sample& smp : back) {
-            ClosestPoint q = mb.bvh->closestPoint(b, c.xf.inverseApply(smp.p), kInf);
+            ClosestPoint q = mb.bvh->closestPoint(b, c.xf.inverseApply(smp.p), capB);
             add(q.valid() ? q.distance * c.xf.s : cap);
         }
         c.score = std::sqrt(sum / (double)std::max<size_t>(1, n));
