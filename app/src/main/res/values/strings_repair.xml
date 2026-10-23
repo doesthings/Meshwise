@@ -2,4 +2,120 @@
 <resources>
     <!-- Analyze > Repair -->
     <string name="repair_tab">Repair</string>
+
+    <!-- Checking the mesh -->
+    <string name="repair_scanning">Checking the mesh…</string>
+    <string name="repair_scan_failed">Couldn\'t check the mesh</string>
+    <string name="repair_retry">Try again</string>
+
+    <!-- Healthy -->
+    <string name="repair_healthy">Ready to print — no problems found</string>
+    <string name="repair_healthy_open">No problems to repair</string>
+    <plurals name="repair_triangles">
+        <item quantity="one">%s triangle</item>
+        <item quantity="other">%s triangles</item>
+    </plurals>
+    <plurals name="repair_pieces">
+        <item quantity="one">%d piece</item>
+        <item quantity="other">%d pieces</item>
+    </plurals>
+    <string name="repair_stats_line">%1$s · %2$s · %3$s</string>
+    <string name="repair_watertight_lower">watertight</string>
+    <string name="repair_not_watertight_lower">not watertight</string>
+    <string name="repair_details">Details</string>
+    <string name="repair_details_show">Show details</string>
+    <string name="repair_details_hide">Hide details</string>
+
+    <!-- Problems found -->
+    <plurals name="repair_problems_found">
+        <item quantity="one">%d problem found</item>
+        <item quantity="other">%d problems found</item>
+    </plurals>
+    <string name="repair_problems_open">Not watertight — slicers may fill gaps wrong or skip parts</string>
+    <string name="repair_problems_closed">Watertight, but some faces need fixing</string>
+    <string name="repair_all">Repair all</string>
+    <string name="repair_fill_large">Fill large holes</string>
+    <string name="repair_also_large">Also fill large holes</string>
+    <plurals name="repair_also_large_summary">
+        <item quantity="one">%d large hole. Filling it changes the shape, so check the result.</item>
+        <item quantity="other">%d large holes. Filling them changes the shape, so check the result.</item>
+    </plurals>
+    <string name="repair_show_on_model">Show on the model</string>
+    <string name="repair_place_of">Place %1$d of %2$d</string>
+
+    <!-- Problem kinds: name, and why it matters for the print -->
+    <string name="repair_kind_degenerate">Degenerate faces</string>
+    <string name="repair_why_degenerate">Faces with no area. They confuse slicers and can leave tiny gaps.</string>
+    <string name="repair_kind_duplicates">Duplicate faces</string>
+    <string name="repair_why_duplicates">The same face twice. Slicers can read it as a wall of zero thickness.</string>
+    <string name="repair_kind_nonmanifold">Non-manifold edges</string>
+    <string name="repair_why_nonmanifold">Edges shared by more than two faces. The inside and outside get mixed up.</string>
+    <string name="repair_kind_normals">Faces turned the wrong way</string>
+    <string name="repair_why_normals">Inside-out faces. The slicer may leave that area empty.</string>
+    <string name="repair_kind_holes">Holes in the surface</string>
+    <string name="repair_why_holes">The slicer may fill them wrong or skip the area.</string>
+    <string name="repair_kind_large_holes">Large holes</string>
+    <string name="repair_why_large_holes">Big openings. Filling them changes the shape, so they stay open unless you ask.</string>
+    <string name="repair_kind_shells">Loose pieces</string>
+    <string name="repair_why_shells">Tiny stray bits. They print as blobs or fail to stick.</string>
+
+    <!-- What a repair did, per kind -->
+    <string name="repair_done_degenerate">Degenerate faces fixed</string>
+    <string name="repair_done_duplicates">Duplicate faces removed</string>
+    <string name="repair_done_nonmanifold">Non-manifold edges split</string>
+    <string name="repair_done_normals">Faces turned the right way</string>
+    <string name="repair_done_holes">Holes filled</string>
+    <string name="repair_done_large_holes">Large holes filled</string>
+    <string name="repair_done_shells">Loose pieces removed</string>
+    <string name="repair_left_large_holes">Large holes left open</string>
+
+    <!-- Short marker labels -->
+    <string name="repair_marker_degenerate">Degenerate faces</string>
+    <string name="repair_marker_duplicates">Duplicate faces</string>
+    <string name="repair_marker_nonmanifold">Non-manifold edge</string>
+    <string name="repair_marker_normals">Turned faces</string>
+    <string name="repair_marker_hole">Hole</string>
+    <string name="repair_marker_large_hole">Large hole</string>
+    <string name="repair_marker_shell">Loose piece</string>
+    <string name="repair_marker_fixed">%s (fixed)</string>
+
+    <!-- Repairing -->
+    <string name="repair_stage_reading">Reading the mesh…</string>
+    <string name="repair_stage_faces">Fixing degenerate and duplicate faces…</string>
+    <string name="repair_stage_edges">Closing cracks and fixing edges…</string>
+    <string name="repair_stage_orientation">Turning faces the right way…</string>
+    <string name="repair_stage_holes">Filling holes…</string>
+    <string name="repair_stage_pieces">Checking loose pieces…</string>
+    <string name="repair_stage_rebuilding">Rebuilding the model…</string>
+    <string name="repair_working">Updating the repair…</string>
+    <string name="repair_failed">Repair failed: %s</string>
+
+    <!-- Result -->
+    <string name="repair_done_watertight">Repaired — the mesh is now watertight</string>
+    <string name="repair_done_partly">Repaired %1$d of %2$d problems</string>
+    <plurals name="repair_done_large_left">
+        <item quantity="one">Repaired %2$d of %3$d problems — %1$d large hole left</item>
+        <item quantity="other">Repaired %2$d of %3$d problems — %1$d large holes left</item>
+    </plurals>
+    <string name="repair_done_not_watertight">Repaired — still not watertight</string>
+    <string name="repair_none_applied">No repairs applied</string>
+    <string name="repair_none_applied_hint">Switch a repair on to apply it again.</string>
+    <string name="repair_before">Before</string>
+    <string name="repair_after">After</string>
+    <string name="repair_view_desc">Show the model before or after the repair</string>
+    <string name="repair_undo_all">Undo all repairs</string>
+    <string name="repair_applied">Applied</string>
+    <string name="repair_undone">Not applied</string>
+    <string name="repair_toggle_desc">Apply: %s</string>
+    <string name="repair_highlight_changes">Highlight changes</string>
+    <string name="repair_row_desc">%1$s: %2$s</string>
+    <string name="repair_stat_triangles">Triangles</string>
+    <string name="repair_stat_volume">Volume</string>
+    <string name="repair_stat_watertight">Watertight</string>
+    <string name="repair_stat_change">%1$s → %2$s</string>
+    <string name="repair_yes">Yes</string>
+    <string name="repair_no">No</string>
+    <string name="repair_keep_hint">Export or save the project to keep the repaired mesh.</string>
+    <string name="repair_save">Save…</string>
+    <string name="repair_not_repaired">Self-intersections are not repaired.</string>
 </resources>
