@@ -3,6 +3,7 @@ package io.github.doesthings.meshwise.ui.panels
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,6 +55,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -65,10 +67,13 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.doesthings.meshwise.R
@@ -103,9 +108,12 @@ internal val DevMissingNear = Color(0xFF92C5DE)
 internal val DevMissingFar = Color(0xFF2166AC)
 internal val DevMissingBeyond = Color(0xFF053061)
 
-// Text and icon colours for "more here" / "less here" values (readable on light and dark panels).
-private val MoreText = Color(0xFFE5484D)
-private val LessText = Color(0xFF3E9BFF)
+// Text and icon colours for "more here" (red) / "less here" (blue) values, in shades that keep
+// their contrast on the light and the dark panel.
+private val MoreText: Color
+    @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFFFF7A7A) else Color(0xFFC62828)
+private val LessText: Color
+    @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFF7CBCFF) else Color(0xFF1565C0)
 private val OkGreen = Color(0xFF59CC4D)
 private val WarnAmber = Color(0xFFF5A524)
 
@@ -230,7 +238,6 @@ private fun ResultBody(vm: ViewerViewModel, st: CompareUi, r: CompareSummary, u:
     // Headline (announced when a comparison finishes).
     val added = Fmt.length(r.maxAdded.toDouble(), u)
     val missing = Fmt.length(r.maxMissing.toDouble(), u)
-    val headline = if (st.same) stringResource(R.string.compare_same, tolText) else stringResource(R.string.compare_max, added, missing)
     val sentence = if (st.same) stringResource(R.string.compare_same_a11y, tolText, otherName)
     else stringResource(R.string.compare_max_a11y, added, missing, otherName, withinPct, tolText)
     Row(
@@ -251,7 +258,20 @@ private fun ResultBody(vm: ViewerViewModel, st: CompareUi, r: CompareSummary, u:
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.alpha(if (st.busy || st.stale) 0.5f else 1f)) {
-                Text(headline, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                if (st.same) {
+                    Text(stringResource(R.string.compare_same, tolText), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                } else {
+                    // The largest differences each way, signed as well as coloured.
+                    Text(stringResource(R.string.compare_max), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(color = MoreText)) { append("+$added") }
+                            append("  /  ")
+                            withStyle(SpanStyle(color = LessText)) { append("−$missing") }
+                        },
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                    )
+                }
                 val sub = buildList {
                     if (!st.same) add(stringResource(R.string.compare_within, withinPct, tolText))
                     if (otherName.isNotEmpty()) add(stringResource(R.string.compare_vs, otherName))
@@ -487,16 +507,23 @@ private fun HoleRow(h: HolePair, tol: Float, u: Units, selected: Boolean, onClic
         kind == HoleKind.New && here != null -> stringResource(R.string.compare_hole_new, Fmt.length(here.diameter.toDouble(), u))
         kind == HoleKind.Removed && other != null -> stringResource(R.string.compare_hole_removed, Fmt.length(other.diameter.toDouble(), u))
         here != null && other != null -> {
-            val resized = stringResource(R.string.compare_hole_resized, number(other.diameter, u), Fmt.length(here.diameter.toDouble(), u), signed(h.dDiameter, u))
-            val moved = stringResource(R.string.compare_hole_moved, Fmt.length(h.moved.toDouble(), u))
-            val depth = stringResource(R.string.compare_hole_depth, number(other.depth, u), Fmt.length(here.depth.toDouble(), u))
-            val changes = buildList {
-                if (h.diameterChanged(tol)) add(resized)
-                if (h.movedFar(tol)) add(moved)
-                if (h.depthChanged(tol)) add(depth)
+            // The first change makes the title, the others follow in short.
+            val moved = Fmt.length(h.moved.toDouble(), u)
+            val depthFrom = number(other.depth, u)
+            val depthTo = Fmt.length(here.depth.toDouble(), u)
+            val resized = h.diameterChanged(tol)
+            val shifted = h.movedFar(tol)
+            val deeper = h.depthChanged(tol)
+            if (resized || !shifted && !deeper) {
+                if (shifted) lines += stringResource(R.string.compare_hole_moved_short, moved)
+                if (deeper) lines += stringResource(R.string.compare_hole_depth_short, depthFrom, depthTo)
+                stringResource(R.string.compare_hole_resized, number(other.diameter, u), Fmt.length(here.diameter.toDouble(), u), signed(h.dDiameter, u))
+            } else if (shifted) {
+                if (deeper) lines += stringResource(R.string.compare_hole_depth_short, depthFrom, depthTo)
+                stringResource(R.string.compare_hole_moved, moved)
+            } else {
+                stringResource(R.string.compare_hole_depth, depthFrom, depthTo)
             }
-            changes.drop(1).forEach { lines += stringResource(R.string.compare_hole_also, it.replaceFirstChar { c -> c.lowercase(Locale.getDefault()) }) }
-            changes.firstOrNull() ?: resized
         }
         else -> ""
     }
@@ -523,8 +550,7 @@ private fun HoleRow(h: HolePair, tol: Float, u: Units, selected: Boolean, onClic
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 2)
-            if (detail.isNotEmpty()) Text("$word · $detail", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 2)
-            else Text(word, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            Text(if (detail.isNotEmpty()) "$word · $detail" else word, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
     }
 }
@@ -542,7 +568,8 @@ private fun ListRow(selected: Boolean, description: String, onClick: () -> Unit,
             .heightIn(min = 52.dp)
             .bringIntoViewRequester(requester)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) scheme.primaryContainer.copy(alpha = 0.55f) else scheme.onSurface.copy(alpha = 0.04f))
+            .background(scheme.onSurface.copy(alpha = if (selected) 0.10f else 0.04f))
+            .then(if (selected) Modifier.border(2.dp, scheme.primary, RoundedCornerShape(12.dp)) else Modifier)
             .clickable(role = Role.Button, onClickLabel = show, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 contentDescription = description
@@ -653,16 +680,16 @@ private fun signedText(text: String, value: Double): String = when {
     else -> text
 }
 
-/** An area: mm² below 1 cm² in metric units (the list is about small changes), else as elsewhere in the app. */
+/** An area of a change: mm² below 100 cm² in metric units (changes are mostly small), else as elsewhere in the app. */
 private fun area(mm2: Double, u: Units): String = when {
-    u != Units.IN && mm2 < 100.0 -> "%.${if (mm2 < 10.0) 1 else 0}f mm²".format(Locale.US, mm2)
+    u != Units.IN && mm2 < 10_000.0 -> "%.${if (mm2 < 10.0) 1 else 0}f mm²".format(Locale.US, mm2)
     u == Units.IN && mm2 < 6.4516 -> "%.3f in²".format(Locale.US, mm2 / 645.16)
     else -> Fmt.area(mm2, u)
 }
 
-/** A volume: mm³ below 1 cm³ in metric units, else as elsewhere in the app. */
+/** A volume of a change: mm³ below 10 cm³ in metric units, else as elsewhere in the app. */
 private fun volume(mm3: Double, u: Units): String = when {
-    u != Units.IN && mm3 < 1000.0 -> "%.${if (mm3 < 10.0) 1 else 0}f mm³".format(Locale.US, mm3)
+    u != Units.IN && mm3 < 10_000.0 -> "%.${if (mm3 < 10.0) 1 else 0}f mm³".format(Locale.US, mm3)
     u == Units.IN && mm3 < 163.87 -> "%.4f in³".format(Locale.US, mm3 / 16387.064)
     else -> Fmt.volume(mm3, u)
 }

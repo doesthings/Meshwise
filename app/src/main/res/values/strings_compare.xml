@@ -27,7 +27,7 @@
 
     <!-- Headline -->
     <string name="compare_same">No differences above ±%1$s</string>
-    <string name="compare_max">Max difference +%1$s / −%2$s</string>
+    <string name="compare_max">Largest differences</string>
     <string name="compare_within">%1$s %% within ±%2$s</string>
     <string name="compare_vs">vs %1$s</string>
     <string name="compare_same_a11y">Comparison with %2$s finished: no differences above plus or minus %1$s.</string>
@@ -93,7 +93,8 @@
     <string name="compare_hole_removed_word">Removed</string>
     <string name="compare_hole_through">goes through</string>
     <string name="compare_hole_blind">blind</string>
-    <string name="compare_hole_also">also %1$s</string>
+    <string name="compare_hole_moved_short">moved %1$s</string>
+    <string name="compare_hole_depth_short">depth %1$s → %2$s</string>
     <plurals name="compare_holes_same">
         <item quantity="one">%d hole unchanged</item>
         <item quantity="other">%d holes unchanged</item>
