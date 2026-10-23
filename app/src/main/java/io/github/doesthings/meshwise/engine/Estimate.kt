@@ -105,6 +105,36 @@ data class Filament(val density: Double, val flowRatio: Float, val maxFlow: Floa
     }
 }
 
+/** How well a filament sticks to the bed (PrusaSlicer's adhesion model: PLA lowest, PETG highest). */
+enum class BedAdhesion { Low, Medium, High }
+
+/**
+ * What the printability check needs to know about a filament: the steepest overhang (degrees from
+ * vertical) it prints without support, how well it bridges relative to PLA, the footprint size
+ * (mm) from which it tends to warp (OrcaSlicer's "thermal length"), how well it holds the bed and
+ * whether it needs an enclosure against warping and splitting layers.
+ */
+data class FilamentTraits(
+    val overhangAngle: Float,
+    val bridgeFactor: Float,
+    val thermalLength: Float,
+    val adhesion: BedAdhesion,
+    val enclosure: Boolean,
+) {
+    companion object {
+        /** Traits of an FDM material; null for materials that are not printed from filament. */
+        fun of(preset: DensityPreset): FilamentTraits? = when (preset) {
+            DensityPreset.PLA -> FilamentTraits(55f, 1.0f, 200f, BedAdhesion.Low, enclosure = false)
+            DensityPreset.PETG -> FilamentTraits(50f, 0.7f, 100f, BedAdhesion.High, enclosure = false)
+            DensityPreset.ABS, DensityPreset.ASA -> FilamentTraits(50f, 0.8f, 100f, BedAdhesion.Medium, enclosure = true)
+            DensityPreset.TPU -> FilamentTraits(45f, 0.4f, 1000f, BedAdhesion.Medium, enclosure = false)
+            DensityPreset.Nylon -> FilamentTraits(50f, 0.7f, 100f, BedAdhesion.Low, enclosure = true)
+            DensityPreset.PC -> FilamentTraits(50f, 0.7f, 40f, BedAdhesion.Medium, enclosure = true)
+            else -> null
+        }
+    }
+}
+
 /** What [Engine.estimatePrint] works out. Times in seconds. */
 data class PrintEstimate(
     val seconds: Double,

@@ -2,5 +2,253 @@
 <resources>
     <!-- Print > Check -->
     <string name="check_tab">Check</string>
-    <string name="check_help">Checks this model against your printer, nozzle, material and layer height, and shows what could fail.</string>
+    <string name="check_help">Checks this model against your printer, nozzle, material and layer height, and shows what could fail and how to fix it.</string>
+    <string name="check_run">Check printability</string>
+    <string name="check_again">Check again</string>
+    <string name="check_progress">Checking printability… %1$d %%</string>
+    <string name="check_cancel">Stop the check</string>
+    <string name="check_failed">The check didn\'t finish: %1$s</string>
+    <string name="check_stale">The model or the settings changed since this check.</string>
+
+    <!-- Verdict (pinned above the list) -->
+    <string name="check_verdict_critical">Won\'t print as it is</string>
+    <string name="check_verdict_warning">Prints, with warnings</string>
+    <string name="check_verdict_ok">Ready to print</string>
+    <plurals name="check_count_critical">
+        <item quantity="one">%d critical</item>
+        <item quantity="other">%d critical</item>
+    </plurals>
+    <plurals name="check_count_warning">
+        <item quantity="one">%d warning</item>
+        <item quantity="other">%d warnings</item>
+    </plurals>
+    <plurals name="check_count_tip">
+        <item quantity="one">%d tip</item>
+        <item quantity="other">%d tips</item>
+    </plurals>
+    <string name="check_count_none">No problems found</string>
+
+    <!-- Severity words (never colour alone) -->
+    <string name="check_severity_critical">Critical</string>
+    <string name="check_severity_warning">Warning</string>
+    <string name="check_severity_tip">Tip</string>
+
+    <!-- Input chips -->
+    <string name="check_no_printer">No printer</string>
+    <string name="check_printer_custom">Custom %1$s</string>
+    <string name="check_nozzle_chip">%1$s nozzle</string>
+    <string name="check_layers_chip">%1$s layers</string>
+    <string name="check_supports_on">Supports on</string>
+    <string name="check_supports_off">Supports off</string>
+    <string name="check_on">On</string>
+    <string name="check_off">Off</string>
+    <string name="check_change_printer">Change printer</string>
+    <string name="check_change_nozzle">Change nozzle</string>
+    <string name="check_change_material">Change material</string>
+    <string name="check_change_layers">Change layer height</string>
+    <string name="check_change_supports">Turn supports on or off</string>
+    <string name="check_change_inputs">Change the printer, nozzle, material or layers</string>
+    <string name="check_expanded">Expanded</string>
+    <string name="check_collapsed">Collapsed</string>
+    <string name="check_material_substituted">%1$s isn\'t printed from filament, so the check uses PLA.</string>
+    <string name="check_custom_note">Set the custom bed size in the Printer tab.</string>
+
+    <!-- All clear and passed checks -->
+    <string name="check_all_clear">No problems found</string>
+    <string name="check_for">For %1$s</string>
+    <string name="check_passed">Passed</string>
+    <string name="check_pass_build">Fits the bed</string>
+    <string name="check_pass_layers">Layer height suits the nozzle</string>
+    <string name="check_pass_walls">No thin walls or tiny details</string>
+    <string name="check_pass_holes">No tiny holes</string>
+    <string name="check_pass_islands">No floating parts</string>
+    <string name="check_pass_overhangs">No steep overhangs or long bridges</string>
+    <string name="check_pass_stability">Stable base</string>
+    <string name="check_pass_warping">Low warping risk</string>
+    <string name="check_pass_mesh">Closed mesh</string>
+    <plurals name="check_dropped">
+        <item quantity="one">%d more similar place isn\'t listed.</item>
+        <item quantity="other">%d more similar places aren\'t listed.</item>
+    </plurals>
+    <string name="check_note">Checked by slicing %1$d layers. Details smaller than about %2$s can be missed, and your slicer has the final say.</string>
+
+    <!-- Issue cards -->
+    <string name="check_issue_cd">%1$s: %2$s. %3$s.</string>
+    <string name="check_show_on_model">Show on the model</string>
+    <string name="check_selected">Shown on the model</string>
+    <string name="check_why">Why: %1$s</string>
+    <string name="check_fix">Fix: %1$s</string>
+    <string name="check_where_height">At %1$s height</string>
+    <string name="check_where_height_part">At %1$s height, in %2$s</string>
+    <string name="check_where_part">In %1$s</string>
+    <plurals name="check_where_places">
+        <item quantity="one">%d place</item>
+        <item quantity="other">%d places</item>
+    </plurals>
+
+    <!-- Actions -->
+    <string name="check_action_scale">Scale to fit</string>
+    <string name="check_action_turn">Turn 90°</string>
+    <string name="check_action_supports">Turn on supports</string>
+    <string name="check_action_orient">Find a better orientation</string>
+    <string name="check_action_nozzle">Use %1$s nozzle</string>
+    <string name="check_action_layers">Use %1$s layers</string>
+    <string name="check_action_repair">Repair mesh</string>
+    <string name="check_action_printer">Choose printer</string>
+
+    <!-- Build volume -->
+    <string name="check_bv_big_title">Too big for the printer</string>
+    <string name="check_bv_big_value">Fits when scaled to %1$s %%</string>
+    <string name="check_bv_big_why">Anything outside the build volume can\'t be printed.</string>
+    <string name="check_bv_big_fix">Scale it down, turn it, or split it into parts.</string>
+    <string name="check_bv_turn_title">Fits when turned 90°</string>
+    <string name="check_bv_turn_value">As placed it sticks out of the bed; turned, %1$s to spare on each side</string>
+    <string name="check_bv_turn_why">Most slicers keep the orientation you give them.</string>
+    <string name="check_bv_turn_fix">Turn it 90° on the bed.</string>
+    <string name="check_bv_tight_title">Close to the edge of the bed</string>
+    <string name="check_bv_tight_value">%1$s to spare on each side; a brim or skirt needs about %2$s</string>
+    <string name="check_bv_tight_why">A brim, skirt or purge line may not fit around it.</string>
+    <string name="check_bv_tight_fix">Scale it down a little, or turn off the brim and skirt.</string>
+    <string name="check_bv_tight_turn_fix">Turn it 90°: there is more room that way.</string>
+
+    <!-- Layer height -->
+    <string name="check_ls_thick_title">Layers thicker than the nozzle</string>
+    <string name="check_ls_high_title">Thick layers for this nozzle</string>
+    <string name="check_ls_thin_title">Very thin layers for this nozzle</string>
+    <string name="check_ls_value">%1$s layers with a %2$s nozzle</string>
+    <string name="check_ls_thick_why">The nozzle can\'t press layers this thick together, so they won\'t bond.</string>
+    <string name="check_ls_high_why">Above 75 %% of the nozzle size, layers bond less well and walls come out rough.</string>
+    <string name="check_ls_thin_why">Below 25 %% of the nozzle size, printing takes much longer for little gain.</string>
+    <string name="check_ls_fix">Use layers between %1$s and %2$s (25–75 %% of the nozzle).</string>
+
+    <!-- Thin walls -->
+    <string name="check_tw_critical_title">Wall too thin to print</string>
+    <string name="check_tw_title">Thin wall</string>
+    <string name="check_tw_value">%1$s thick; needs at least %2$s with a %3$s nozzle</string>
+    <string name="check_tw_critical_why">The slicer may leave this wall out or print it full of gaps.</string>
+    <string name="check_tw_why">It prints as a single thin line: weak, and it can have gaps.</string>
+    <string name="check_tw_fix">Make it at least %1$s thick (two lines), or use a smaller nozzle.</string>
+
+    <!-- Small details -->
+    <string name="check_sd_critical_title">Detail too small to print</string>
+    <string name="check_sd_title">Very fine detail</string>
+    <string name="check_sd_value">%1$s wide; a printed line is %2$s wide</string>
+    <string name="check_sd_why">Anything narrower than a line comes out blobby or not at all.</string>
+    <string name="check_sd_fix">Make it at least %1$s wide, or use a smaller nozzle.</string>
+    <string name="check_sd_pin_title">Thin pin or spike</string>
+    <string name="check_sd_pin_value">%1$s wide</string>
+    <string name="check_sd_pin_range">%1$s to %2$s wide</string>
+    <string name="check_sd_pin_why">Thin pins are a few lines of plastic and snap easily.</string>
+    <string name="check_sd_pin_fix">Make it thicker, or add a fillet where it meets the model.</string>
+    <plurals name="check_sd_pin_group">
+        <item quantity="one">%d thin pin or spike</item>
+        <item quantity="other">%d thin pins or spikes</item>
+    </plurals>
+
+    <!-- Small holes -->
+    <string name="check_sh_critical_title">Hole too small to print</string>
+    <string name="check_sh_warning_title">Very small hole</string>
+    <string name="check_sh_tip_title">Small hole</string>
+    <plurals name="check_sh_group">
+        <item quantity="one">%d small hole</item>
+        <item quantity="other">%d small holes</item>
+    </plurals>
+    <string name="check_sh_value">⌀ %1$s</string>
+    <string name="check_sh_range">⌀ %1$s to %2$s</string>
+    <string name="check_sh_critical_why">It will most likely close up completely.</string>
+    <string name="check_sh_warning_why">It will come out much smaller, or partly closed.</string>
+    <string name="check_sh_tip_why">Small holes print about 0.1–0.2 mm undersized.</string>
+    <string name="check_sh_fix">Make it at least %1$s across, or drill it out after printing.</string>
+    <string name="check_sh_tip_fix">Add 0.2 mm to it in the model, or drill it to size after printing.</string>
+
+    <!-- Thin plates -->
+    <string name="check_tp_vanish_title">Thinner than a layer</string>
+    <string name="check_tp_vanish_value">At most %1$s thick; layers are %2$s</string>
+    <string name="check_tp_vanish_why">The slicer skips anything thinner than a layer, so it won\'t print.</string>
+    <string name="check_tp_vanish_fix">Make it at least %1$s thick (two layers), or use thinner layers.</string>
+    <string name="check_tp_one_title">One layer thick</string>
+    <string name="check_tp_one_value">%1$s: a single layer</string>
+    <string name="check_tp_one_why">A single layer is fragile and may not bond to what is around it.</string>
+    <string name="check_tp_one_fix">Make it at least %1$s thick (two layers).</string>
+
+    <!-- Floating parts -->
+    <string name="check_island_title">Starts in mid-air</string>
+    <string name="check_island_value">%1$s, %2$s above the bed</string>
+    <string name="check_island_why">Nothing holds it up, so the plastic drops and makes a mess.</string>
+    <string name="check_island_fix">Turn on supports, or turn the model so it grows from below.</string>
+    <string name="check_island_supported_title">Floating part, held by supports</string>
+    <string name="check_island_supported_why">It starts in mid-air and relies on the supports reaching it.</string>
+    <string name="check_island_supported_fix">In your slicer, check that supports reach it.</string>
+    <plurals name="check_island_group">
+        <item quantity="one">%d floating part, held by supports</item>
+        <item quantity="other">%d floating parts, held by supports</item>
+    </plurals>
+
+    <!-- Overhangs -->
+    <string name="check_oh_title">Steep overhang</string>
+    <string name="check_oh_supported_title">Overhang on supports</string>
+    <plurals name="check_oh_group">
+        <item quantity="one">%d small overhang</item>
+        <item quantity="other">%d small overhangs</item>
+    </plurals>
+    <string name="check_oh_value">%1$s steeper than %2$s from vertical</string>
+    <string name="check_oh_why">%1$s overhangs steeper than %2$s droop or curl without support.</string>
+    <string name="check_oh_fix">Turn on supports, add a 45° chamfer, or turn the model.</string>
+    <string name="check_oh_supported_why">Supports go under it, and the surface there comes out rougher.</string>
+    <string name="check_oh_supported_fix">Turning the model can save supports and give a cleaner underside.</string>
+
+    <!-- Bridges -->
+    <string name="check_br_title">Long bridge</string>
+    <plurals name="check_br_group">
+        <item quantity="one">%d bridge</item>
+        <item quantity="other">%d bridges</item>
+    </plurals>
+    <string name="check_br_value">Spans %1$s through the air</string>
+    <string name="check_br_why">Long spans sag in the middle; with %1$s, over %2$s is a risk.</string>
+    <string name="check_br_fix">Add a pillar in the middle, shorten the span, or turn on supports.</string>
+    <string name="check_br_supported_fix">The supports hold it up; a shorter span still prints cleaner.</string>
+
+    <!-- Stability -->
+    <string name="check_st_fall_title">May fall over</string>
+    <string name="check_st_fall_value">Its weight is outside its base, %1$s up</string>
+    <string name="check_st_fall_why">It leans past its footprint and can topple or pull off the bed while printing.</string>
+    <string name="check_st_fall_fix">Turn it onto a wider face, or add a support base.</string>
+    <string name="check_st_tall_title">Tall and narrow</string>
+    <string name="check_st_tall_value">%1$s tall on a %2$s wide base</string>
+    <string name="check_st_tall_why">As it grows, the nozzle can knock it over or set it wobbling.</string>
+    <string name="check_st_tall_fix">Add a brim in your slicer, or print it lying down.</string>
+    <string name="check_st_contact_title">Little contact with the bed</string>
+    <string name="check_st_contact_value">%1$s touches the bed</string>
+    <string name="check_st_contact_why">With so little touching the bed it can come loose while printing.</string>
+    <string name="check_st_contact_fix">Turn it onto a flatter face, or add a brim.</string>
+    <string name="check_st_brim_title">Could use a brim</string>
+    <string name="check_st_brim_why">Tall parts on small bases sometimes wobble or come loose.</string>
+    <string name="check_st_brim_fix">Add a brim in your slicer.</string>
+    <string name="check_st_low_adhesion">%1$s holds the bed less firmly than most filaments, so a brim helps.</string>
+
+    <!-- Warping -->
+    <string name="check_wp_title">Corners may lift (warping)</string>
+    <string name="check_wp_value">%1$s across the base</string>
+    <string name="check_wp_why">%1$s tends to warp from about %2$s across as it cools.</string>
+    <string name="check_wp_fix">Use a brim and a clean, level bed, and round off sharp corners.</string>
+    <string name="check_wp_enclosure_fix">Print in an enclosure with a brim, and round off sharp corners.</string>
+
+    <!-- Mesh -->
+    <string name="check_mesh_open_title">Holes in the surface</string>
+    <plurals name="check_mesh_open_value">
+        <item quantity="one">%d open edge</item>
+        <item quantity="other">%d open edges</item>
+    </plurals>
+    <string name="check_mesh_nm_title">Tangled edges in the mesh</string>
+    <plurals name="check_mesh_nm_value">
+        <item quantity="one">%d edge shared by more than two faces</item>
+        <item quantity="other">%d edges shared by more than two faces</item>
+    </plurals>
+    <string name="check_mesh_why">The slicer may fill them wrongly or leave that area out.</string>
+    <string name="check_mesh_fix">Repair the mesh, then check again.</string>
+
+    <!-- No printer -->
+    <string name="check_np_title">No printer chosen</string>
+    <string name="check_np_value">The build volume isn\'t checked.</string>
+    <string name="check_np_fix">Choose your printer to check that the model fits.</string>
 </resources>
