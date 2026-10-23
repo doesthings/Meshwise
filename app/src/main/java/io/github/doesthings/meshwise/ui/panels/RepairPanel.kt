@@ -87,6 +87,7 @@ import io.github.doesthings.meshwise.viewer.RepairView
 import io.github.doesthings.meshwise.viewer.Tool
 import io.github.doesthings.meshwise.viewer.ViewerViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.math.abs
 
@@ -314,10 +315,17 @@ private fun BeforeAfter(view: RepairView, onSelect: (RepairView) -> Unit) {
                     .pointerInput(Unit) {
                         detectTapGestures(onPress = {
                             val was = current
-                            select(RepairView.Before)
-                            val start = System.currentTimeMillis()
-                            tryAwaitRelease()
-                            if (was != RepairView.Before && System.currentTimeMillis() - start > PEEK_MS) select(was)
+                            // A tap switches; a hold peeks until the finger lifts; a scroll that
+                            // starts here does neither.
+                            when (withTimeoutOrNull(PEEK_MS) { tryAwaitRelease() }) {
+                                true -> select(RepairView.Before)
+                                false -> Unit
+                                null -> {
+                                    select(RepairView.Before)
+                                    tryAwaitRelease()
+                                    select(was)
+                                }
+                            }
                         })
                     },
             )
@@ -326,7 +334,7 @@ private fun BeforeAfter(view: RepairView, onSelect: (RepairView) -> Unit) {
     }
 }
 
-private const val PEEK_MS = 400L
+private const val PEEK_MS = 250L
 
 /** A round icon action with a full 48 dp touch target. */
 @Composable
