@@ -42,6 +42,7 @@ internal fun RepairOverlay(vm: ViewerViewModel) {
     val parts by vm.parts.collectAsStateWithLifecycle()
     val explode by vm.explode.collectAsStateWithLifecycle()
     val model by vm.model.collectAsStateWithLifecycle()
+    val insets by vm.viewInsets.collectAsStateWithLifecycle()
     val spots = ui.spots
     if (spots.isEmpty()) return
     val before = ui.showingBefore
@@ -59,13 +60,19 @@ internal fun RepairOverlay(vm: ViewerViewModel) {
     }
     Canvas(Modifier.fillMaxSize()) {
         if (camera.width < 2f) return@Canvas
+        // Only in the part of the view the panels leave free (they can be see-through).
+        val top = insets.first
+        val bottom = size.height - insets.second
+        fun visible(o: Offset) = o.y in top..bottom
         for (i in shown) {
             if (i == ui.selected) continue
-            val o = camera.project(world[i] ?: continue) ?: continue
-            drawMarker(o, fixed = spots[i].fixed && !before, big = false)
+            val o = camera.project(world[i] ?: continue)?.takeIf(::visible) ?: continue
+            // While going through one kind's places, the other kinds step back.
+            val dim = selected != null && spots[i].kind != selected.kind
+            drawMarker(o, fixed = spots[i].fixed && !before, big = false, alpha = if (dim) 0.4f else 1f)
         }
         if (selected != null) {
-            val o = camera.project(world[ui.selected] ?: return@Canvas) ?: return@Canvas
+            val o = camera.project(world[ui.selected] ?: return@Canvas)?.takeIf(::visible) ?: return@Canvas
             drawMarker(o, fixed = selected.fixed && !before, big = true)
             if (label != null) labelBox(measurer, label, Offset(o.x, o.y - 30.dp.toPx()), if (selected.fixed && !before) RepairOk else RepairWarning)
         }
@@ -73,20 +80,21 @@ internal fun RepairOverlay(vm: ViewerViewModel) {
 }
 
 /** Fixed: a green disc with a tick. Still a problem: an amber diamond with a dot (shape, not just colour). */
-private fun DrawScope.drawMarker(o: Offset, fixed: Boolean, big: Boolean) {
-    val r = (if (big) 10.dp else 6.5.dp).toPx()
+private fun DrawScope.drawMarker(o: Offset, fixed: Boolean, big: Boolean, alpha: Float = 1f) {
+    val r = (if (big) 10.dp else 5.5.dp).toPx()
     val outline = 1.5.dp.toPx()
-    val shadow = Color.Black.copy(alpha = 0.35f)
+    val shadow = Color.Black.copy(alpha = 0.35f * alpha)
+    val white = Color.White.copy(alpha = alpha)
     if (fixed) {
         drawCircle(shadow, r + outline + 1.dp.toPx(), o)
-        drawCircle(Color.White, r + outline, o)
-        drawCircle(RepairOk, r, o)
+        drawCircle(white, r + outline, o)
+        drawCircle(RepairOk.copy(alpha = alpha), r, o)
         val tick = Path().apply {
             moveTo(o.x - r * 0.45f, o.y + r * 0.02f)
             lineTo(o.x - r * 0.1f, o.y + r * 0.38f)
             lineTo(o.x + r * 0.5f, o.y - r * 0.32f)
         }
-        drawPath(tick, Color.White, style = Stroke(width = r * 0.28f, cap = StrokeCap.Round))
+        drawPath(tick, white, style = Stroke(width = r * 0.28f, cap = StrokeCap.Round))
     } else {
         fun diamond(d: Float) = Path().apply {
             moveTo(o.x, o.y - d)
@@ -97,9 +105,9 @@ private fun DrawScope.drawMarker(o: Offset, fixed: Boolean, big: Boolean) {
         }
         val d = r * 1.25f
         drawPath(diamond(d + outline * 1.4f + 1.dp.toPx()), shadow)
-        drawPath(diamond(d + outline * 1.4f), Color.White)
-        drawPath(diamond(d), RepairWarning)
-        drawCircle(Color(0xFF3A2A00), r * 0.22f, o)
+        drawPath(diamond(d + outline * 1.4f), white)
+        drawPath(diamond(d), RepairWarning.copy(alpha = alpha))
+        drawCircle(Color(0xFF3A2A00).copy(alpha = alpha), r * 0.22f, o)
     }
     if (big) drawCircle(Color.White.copy(alpha = 0.9f), r * 1.9f, o, style = Stroke(outline))
 }

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.PanoramaFishEye
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.TripOrigin
 import androidx.compose.material.icons.rounded.Warning
@@ -72,7 +73,6 @@ import io.github.doesthings.meshwise.engine.RepairResult
 import io.github.doesthings.meshwise.engine.RepairScan
 import io.github.doesthings.meshwise.engine.RepairStage
 import io.github.doesthings.meshwise.ui.components.PillButton
-import io.github.doesthings.meshwise.ui.components.RoundIconButton
 import io.github.doesthings.meshwise.ui.components.Segmented
 import io.github.doesthings.meshwise.ui.components.SwitchRow
 import io.github.doesthings.meshwise.ui.components.ValueRow
@@ -143,7 +143,7 @@ private fun Scanning(progress: Float) {
 private fun ScanFailed(message: String, onRetry: () -> Unit) {
     val title = stringResource(R.string.repair_scan_failed)
     Headline(Icons.Rounded.Error, RepairCritical, title, subtitle = message.ifBlank { null })
-    PillButton(stringResource(R.string.repair_retry), icon = Icons.Rounded.AutoFixHigh, onClick = onRetry)
+    PillButton(stringResource(R.string.repair_retry), icon = Icons.Rounded.Refresh, onClick = onRetry)
 }
 
 @Composable
@@ -213,9 +213,9 @@ private fun ResultBody(vm: ViewerViewModel, ui: RepairUi, r: RepairResult, busy:
     val undoLabel = stringResource(R.string.repair_undo_all)
     Headline(icon, tint, title, subtitle = if (none) stringResource(R.string.repair_none_applied_hint) else null) {
         if (ui.running) {
-            RoundIconButton(Icons.Rounded.Close, stringResource(R.string.cancel)) { vm.repair.cancel() }
+            HeaderButton(Icons.Rounded.Close, stringResource(R.string.cancel)) { vm.repair.cancel() }
         } else {
-            RoundIconButton(Icons.AutoMirrored.Rounded.Undo, undoLabel, enabled = !ui.running && !busy) { vm.repair.undoAll() }
+            HeaderButton(Icons.AutoMirrored.Rounded.Undo, undoLabel, enabled = !busy) { vm.repair.undoAll() }
         }
     }
     if (ui.running && ui.toggling != null) {
@@ -289,6 +289,24 @@ private fun Headline(icon: ImageVector, tint: Color, title: String, subtitle: St
         if (trailing != null) {
             Spacer(Modifier.width(8.dp))
             trailing()
+        }
+    }
+}
+
+/** A round icon action with a full 48 dp touch target. */
+@Composable
+private fun HeaderButton(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    val fg = MaterialTheme.colorScheme.onSurface
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(36.dp).clip(CircleShape).background(fg.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = fg.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(20.dp))
         }
     }
 }

@@ -101,10 +101,12 @@ internal class RepairManager(private val vm: ViewerViewModel) : ModelFeature {
         val cam = vm.camera.value
         if (cam.width < 2f) return false
         val reach = MARKER_TAP_DP * vm.density
+        val (top, bottom) = vm.viewInsets.value
         var best = -1
         var bestD = reach * reach
         markerSpots(u).forEach { i ->
             val o = cam.project(worldOf(u.spots[i], u.showingBefore)) ?: return@forEach
+            if (o.y < top || o.y > cam.height - bottom) return@forEach  // not drawn (under a panel)
             val d = (o.x - x) * (o.x - x) + (o.y - y) * (o.y - y)
             if (d < bestD) {
                 bestD = d
@@ -330,7 +332,7 @@ internal class RepairManager(private val vm: ViewerViewModel) : ModelFeature {
     companion object {
         private const val TAG = "Meshwise"
         /** Markers on the model at most (the biggest places of each kind come first). */
-        const val MAX_MARKERS = 60
+        const val MAX_MARKERS = 48
         const val MARKER_TAP_DP = 24f
         // Tints: problems (warning amber), changes (ok green), the model as loaded (light grey).
         const val PROBLEM_ARGB = 0xB3F5A524.toInt()
