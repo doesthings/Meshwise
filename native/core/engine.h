@@ -71,20 +71,28 @@ public:
 
     // A second model drawn with the scene without becoming part of it: the other version
     // when comparing, or the model before a repair. `affine` (row-major 3x4, nullptr for
-    // identity) places it in the shown model's space. Style kOverlayGhost draws it see-through
-    // in `rgba`; kOverlaySolid draws it opaque in `rgba` with back faces tinted, so flipped
-    // faces stand out. `scalars` (optional, one per overlay render vertex) colours it like the
-    // Deviation mode instead. Not part of picking, bounds or thumbnails. Kept across setModel.
+    // identity; not finite = identity) places it in the shown model's space.
+    // - kOverlayGhost: see-through in `rgba` (alpha clamped to 0.15-0.85), showing where it
+    //   sticks out of the shown model; where the two coincide, the shown model wins.
+    // - kOverlaySolid: opaque in `rgba`, lit like the model, with faces seen from behind tinted
+    //   red so flipped faces stand out; it casts the shadow while the shown model is hidden.
+    //   The section cut applies to it without caps.
+    // `scalars` (optional, one per overlay render vertex) colour it with the Deviation map
+    // instead while that mode is on. Not part of picking, bounds or thumbnails. Kept across
+    // setModel. Calling it again with the same model (a new style, affine or values) does not
+    // upload the model again; a null model clears it.
     enum OverlayStyle : int { kOverlayGhost = 0, kOverlaySolid = 1 };
     void setOverlay(std::shared_ptr<const Model> overlay, const float* affine, uint32_t rgba, int style,
                     std::shared_ptr<const std::vector<float>> scalars = nullptr);
     void clearOverlay();
     bool hasOverlay() const;
-    // Tints these triangles of the shown model (global triangle indices), e.g. the faces a
-    // repair added or turned. Dropped (false) if `source` is no longer the shown model; setModel
-    // clears it.
+    // Tints these triangles (global triangle indices; out-of-range ones are ignored), e.g. the
+    // faces a repair added or turned. `source` is the model they belong to: the shown model
+    // (also when null) or the overlay model. Refused (false) if it is neither, i.e. stale. The
+    // highlight goes when its model is replaced or cleared. Empty `triangles` clears it.
     bool setHighlight(std::shared_ptr<const std::vector<uint32_t>> triangles, uint32_t rgba, const Model* source = nullptr);
     void clearHighlight();
+    bool hasHighlight() const;
     // Hides the shown model (surfaces, lines, shadow) while an overlay stands in for it.
     void setHideMain(bool hide);
     bool hideMain() const;
@@ -149,10 +157,15 @@ public:
 
     // Test hook: runs on the GL thread right before a model upload, with only glMu_ held.
     void setUploadHookForTests(std::function<void()> hook);
+    // Test hook: how many times the overlay model went to the GPU in this GL context.
+    uint64_t overlayUploadsForTests();
 
 private:
     void markPartsDirty() { partsDirty_ = true; ++sceneVersion_; }
-    void syncGpu();  // GL thread, glMu_ held, mu_ not held
+    // GL thread, glMu_ held, mu_ not held. Returns what to draw besides the shown model, taken
+    // together with the uploads so the two match.
+    SceneExtras syncGpu();
+    void dropHighlightLocked(bool main, bool overlay);
     Box3 sceneBoundsLocked(bool visibleOnly) const;
     Vec3 partOffsetLocked(int part) const;
     void buildPartGpu(std::vector<PartGpu>& out) const;
@@ -184,8 +197,11 @@ private:
     } overlay_;
     std::shared_ptr<const std::vector<uint32_t>> highlight_;
     uint32_t highlightRgba_ = 0x9933CC66u;
+    // Whose triangles the highlight indexes (both when the overlay is the shown model itself).
+    bool highlightOnMain_ = false, highlightOnOverlay_ = false;
     bool hideMain_ = false;
-    bool overlayDirty_ = false, highlightDirty_ = false;
+    // overlayDirty_: the overlay model changed (upload it); overlayScalarsDirty_: only its scalars.
+    bool overlayDirty_ = false, overlayScalarsDirty_ = false, highlightDirty_ = false;
     std::vector<PartState> parts_;
     float explode_ = 0.f;
     RenderOptions options_;

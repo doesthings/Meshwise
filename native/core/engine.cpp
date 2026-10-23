@@ -25,6 +25,7 @@ void Engine::onSurfaceCreated() {
     if (!glReady_) FSV_LOGE("renderer init failed");
     std::lock_guard<std::mutex> lk(mu_);
     modelDirty_ = true;
+    overlayDirty_ = overlayScalarsDirty_ = highlightDirty_ = true;
     hadFrame_ = false;
 }
 
@@ -87,6 +88,7 @@ FrameParams Engine::frameParamsLocked(const Camera& cam) const {
     f.up = cam.up();
     f.ortho = cam.state().ortho;
     f.worldPerPixel = cam.worldPerPixel();
+    f.targetDistance = cam.state().distance;
     f.width = cam.width();
     f.height = cam.height();
     f.bounds = sceneBoundsLocked(true);
@@ -103,29 +105,79 @@ FrameParams Engine::frameParamsLocked(const Camera& cam) const {
 // results) must not wait for it. Everything is copied in one critical section, so the
 // GPU always gets a consistent model/parts pair; a change made during the upload just
 // marks the scene dirty again for the next frame.
-void Engine::syncGpu() {
-    std::shared_ptr<const Model> model;
+SceneExtras Engine::syncGpu() {
+    std::shared_ptr<const Model> model, overlay;
     std::shared_ptr<const Topology> topo;
-    std::shared_ptr<const std::vector<float>> scalars;
+    std::shared_ptr<const std::vector<float>> scalars, overlayScalars;
+    std::shared_ptr<const std::vector<uint32_t>> highlight;
     std::vector<PartGpu> parts;
-    bool uploadModel, uploadTopo, uploadScalars, uploadParts;
+    SceneExtras extras;
+    bool uploadModel, uploadTopo, uploadScalars, uploadParts, uploadOverlay, uploadOverlayScalars, uploadHighlight;
+    bool highlightOnMain, highlightOnOverlay;
     {
         std::lock_guard<std::mutex> lk(mu_);
         uploadModel = modelDirty_;
         if (modelDirty_) topoDirty_ = scalarsDirty_ = partsDirty_ = true;
+        if (overlayDirty_) overlayScalarsDirty_ = true;
         uploadTopo = topoDirty_;
         uploadScalars = scalarsDirty_;
         uploadParts = partsDirty_;
+        uploadOverlay = overlayDirty_;
+        uploadOverlayScalars = overlayScalarsDirty_;
+        // A re-uploaded owner drops the highlight's vertex arrays: rebuild it with them.
+        uploadHighlight = highlightDirty_ || (uploadModel && highlightOnMain_) || (uploadOverlay && highlightOnOverlay_);
         modelDirty_ = topoDirty_ = scalarsDirty_ = partsDirty_ = false;
+        overlayDirty_ = overlayScalarsDirty_ = highlightDirty_ = false;
         model = model_;
         topo = topo_;
         scalars = scalars_;
+        overlay = overlay_.model;
+        overlayScalars = overlay_.scalars;
+        highlight = highlight_;
+        highlightOnMain = highlightOnMain_;
+        highlightOnOverlay = highlightOnOverlay_;
         if (uploadParts) buildPartGpu(parts);
+        extras.hideMain = hideMain_;
+        extras.overlay = overlay != nullptr;
+        extras.overlayStyle = overlay_.style;
+        extras.overlayRgba = overlay_.rgba;
+        std::memcpy(extras.overlayAffine, overlay_.affine, sizeof(extras.overlayAffine));
+        extras.highlight = highlight && (highlightOnMain || highlightOnOverlay);
+        extras.highlightRgba = highlightRgba_;
     }
     if (uploadModel) {
         if (uploadHook_) uploadHook_();
         if (model) renderer_.uploadModel(*model);
         else renderer_.clearModel();
+    }
+    if (uploadOverlay) {
+        if (overlay) renderer_.uploadOverlay(*overlay);
+        else renderer_.clearOverlay();
+    }
+    if (uploadOverlayScalars) {
+        if (overlay && overlayScalars && overlayScalars->size() == overlay->vertexCount())
+            renderer_.uploadOverlayScalars(*overlayScalars);
+        else
+            renderer_.clearOverlayScalars();
+    }
+    if (uploadHighlight) {
+        // Owner model: the shown one, or the overlay (the same model when both flags are set).
+        const Model* owner = highlightOnMain ? model.get() : highlightOnOverlay ? overlay.get() : nullptr;
+        if (highlight && owner) {
+            // Three render-vertex indices per selected triangle, each triangle once.
+            const size_t triCount = owner->triangleCount();
+            std::vector<uint64_t> seen((triCount + 63) / 64, 0);
+            std::vector<uint32_t> indices;
+            indices.reserve(std::min(highlight->size(), triCount) * 3);
+            for (uint32_t t : *highlight) {
+                if (t >= triCount || (seen[t >> 6] >> (t & 63)) & 1u) continue;
+                seen[t >> 6] |= 1ull << (t & 63);
+                indices.insert(indices.end(), owner->indices.begin() + 3 * (size_t)t, owner->indices.begin() + 3 * (size_t)t + 3);
+            }
+            renderer_.uploadHighlight(indices, highlightOnMain, highlightOnOverlay);
+        } else {
+            renderer_.clearHighlight();
+        }
     }
     if (uploadTopo && model) {
         static const std::vector<uint32_t> empty;
@@ -140,6 +192,7 @@ void Engine::syncGpu() {
         else renderer_.clearScalars();
     }
     if (uploadParts) renderer_.updateParts(parts);
+    return extras;
 }
 
 bool Engine::drawFrame() {
@@ -154,7 +207,7 @@ bool Engine::drawFrame() {
         moving = camera_.update(dt);
     }
     if (!glReady_) return false;
-    syncGpu();
+    const SceneExtras extras = syncGpu();
     FrameParams f;
     RenderOptions o;
     {
@@ -162,16 +215,19 @@ bool Engine::drawFrame() {
         f = frameParamsLocked(camera_);
         o = options_;
         // Changed while uploading: draw again soon with the new state.
-        moving = moving || modelDirty_ || topoDirty_ || scalarsDirty_ || partsDirty_;
+        moving = moving || modelDirty_ || topoDirty_ || scalarsDirty_ || partsDirty_ || overlayDirty_ ||
+                 overlayScalarsDirty_ || highlightDirty_;
     }
+    f.extras = extras;
     renderer_.render(f, o, 0);
     return moving;
 }
 
+// What you see is what you share: the overlay, the highlight and a hidden model included.
 bool Engine::snapshot(int w, int h, bool transparent, std::vector<uint8_t>& rgba) {
     std::lock_guard<std::mutex> gl(glMu_);
     if (!glReady_) return false;
-    syncGpu();
+    const SceneExtras extras = syncGpu();
     FrameParams f;
     RenderOptions o;
     {
@@ -183,9 +239,11 @@ bool Engine::snapshot(int w, int h, bool transparent, std::vector<uint8_t>& rgba
         o.transparentBackground = transparent;
         o.lineScale = options_.lineScale * (float)h / (float)std::max(1, camera_.height());
     }
+    f.extras = extras;
     return renderer_.renderToPixels(f, o, w, h, rgba);
 }
 
+// The model alone, shaded: no overlay, highlight or analysis colours, even while hidden.
 bool Engine::thumbnail(int size, std::vector<uint8_t>& rgba) {
     std::lock_guard<std::mutex> gl(glMu_);
     if (!glReady_) return false;
@@ -217,6 +275,11 @@ void Engine::setUploadHookForTests(std::function<void()> hook) {
     uploadHook_ = std::move(hook);
 }
 
+uint64_t Engine::overlayUploadsForTests() {
+    std::lock_guard<std::mutex> gl(glMu_);
+    return renderer_.overlayUploads();
+}
+
 void Engine::setModel(std::shared_ptr<const Model> model, bool resetView) {
     std::lock_guard<std::mutex> lk(mu_);
     model_ = std::move(model);
@@ -225,8 +288,7 @@ void Engine::setModel(std::shared_ptr<const Model> model, bool resetView) {
     adj_.reset();
     edges_.reset();
     scalars_.reset();
-    highlight_.reset();
-    highlightDirty_ = true;
+    dropHighlightLocked(true, false);  // a highlight on the overlay stays with it
     parts_.clear();
     explode_ = 0.f;
     if (model_) {
@@ -291,14 +353,26 @@ bool Engine::setScalars(std::shared_ptr<const std::vector<float>> scalars, const
 
 void Engine::setOverlay(std::shared_ptr<const Model> overlay, const float* affine, uint32_t rgba, int style,
                         std::shared_ptr<const std::vector<float>> scalars) {
-    std::lock_guard<std::mutex> lk(mu_);
-    overlay_.model = std::move(overlay);
+    if (!overlay) {
+        clearOverlay();
+        return;
+    }
+    // A placement that is not finite would make the overlay vanish (or worse): use identity.
     static const float kIdentity[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
-    std::copy(affine ? affine : kIdentity, (affine ? affine : kIdentity) + 12, overlay_.affine);
+    const float* a = affine ? affine : kIdentity;
+    for (int i = 0; i < 12 && a != kIdentity; ++i)
+        if (!std::isfinite(a[i])) a = kIdentity;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (overlay != overlay_.model) {
+        overlayDirty_ = true;
+        dropHighlightLocked(false, true);  // it indexed the previous overlay
+    }
+    if (overlay != overlay_.model || scalars != overlay_.scalars) overlayScalarsDirty_ = true;
+    overlay_.model = std::move(overlay);
+    std::copy(a, a + 12, overlay_.affine);
     overlay_.rgba = rgba;
-    overlay_.style = style;
+    overlay_.style = style == kOverlaySolid ? kOverlaySolid : kOverlayGhost;
     overlay_.scalars = std::move(scalars);
-    overlayDirty_ = true;
     ++sceneVersion_;
 }
 
@@ -307,6 +381,7 @@ void Engine::clearOverlay() {
     if (!overlay_.model && !overlay_.scalars) return;
     overlay_ = Overlay();
     overlayDirty_ = true;
+    dropHighlightLocked(false, true);
     ++sceneVersion_;
 }
 
@@ -317,9 +392,17 @@ bool Engine::hasOverlay() const {
 
 bool Engine::setHighlight(std::shared_ptr<const std::vector<uint32_t>> triangles, uint32_t rgba, const Model* source) {
     std::lock_guard<std::mutex> lk(mu_);
-    if (source && source != model_.get()) return false;
+    const bool onMain = !source || source == model_.get();
+    const bool onOverlay = source && source == overlay_.model.get();
+    if (!onMain && !onOverlay) return false;  // computed for a model that is gone
+    if (!triangles || triangles->empty()) {
+        dropHighlightLocked(true, true);
+        return true;
+    }
     highlight_ = std::move(triangles);
     highlightRgba_ = rgba;
+    highlightOnMain_ = onMain;
+    highlightOnOverlay_ = onOverlay;
     highlightDirty_ = true;
     ++sceneVersion_;
     return true;
@@ -327,8 +410,20 @@ bool Engine::setHighlight(std::shared_ptr<const std::vector<uint32_t>> triangles
 
 void Engine::clearHighlight() {
     std::lock_guard<std::mutex> lk(mu_);
-    if (!highlight_) return;
-    highlight_.reset();
+    dropHighlightLocked(true, true);
+}
+
+bool Engine::hasHighlight() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return highlight_ != nullptr;
+}
+
+// Detaches the highlight from the shown model and/or the overlay; it goes once it has no owner.
+void Engine::dropHighlightLocked(bool main, bool overlay) {
+    if (!highlight_ || !((main && highlightOnMain_) || (overlay && highlightOnOverlay_))) return;
+    if (main) highlightOnMain_ = false;
+    if (overlay) highlightOnOverlay_ = false;
+    if (!highlightOnMain_ && !highlightOnOverlay_) highlight_.reset();
     highlightDirty_ = true;
     ++sceneVersion_;
 }
