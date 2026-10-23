@@ -1864,6 +1864,7 @@ void addSpots(const Model& m, RepairKind kind, std::vector<uint32_t> tris, bool 
         s.center = list[i].sum / (float)list[i].count;
         s.radius = std::max(1e-3f, list[i].box.radius());
         s.count = list[i].count;
+        s.part = m.partIds[m.indices[3 * (size_t)list[i].first]];
         s.fixed = fixed;
         out.push_back(s);
     }
@@ -1964,6 +1965,7 @@ RepairResult run(const Model& m, uint32_t mask, const RepairOptions& opt, bool b
             s.center = c / (float)L.v.size();
             for (uint32_t v : L.v) s.radius = std::max(s.radius, length(w.P[v] - s.center));
             s.count = (uint32_t)L.v.size();
+            s.part = w.part;
             s.fixed = L.filled && !w.fallback;
             r.spots.push_back(s);
         }
@@ -1973,6 +1975,7 @@ RepairResult run(const Model& m, uint32_t mask, const RepairOptions& opt, bool b
             s.center = pc.box.center();
             s.radius = std::max(1e-3f, pc.box.radius());
             s.count = pc.faces;
+            s.part = w.part;
             s.fixed = pc.removed && !w.fallback;
             r.spots.push_back(s);
         }

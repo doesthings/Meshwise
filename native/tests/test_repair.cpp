@@ -410,6 +410,14 @@ FSV_TEST("repair: parts keep their count, order, names and colours") {
     // Changed triangles: the patch in part 0 and the twelve turned faces of part 2.
     CHECK(r.changedTriangles.size() == 13);
     for (uint32_t t : r.changedTriangles) CHECK(o.partIds[o.indices[3 * t]] != 1);
+    // Each spot knows its part (markers follow exploded parts).
+    int holeSpots = 0, turnedSpots = 0;
+    for (const RepairSpot& s : r.spots) {
+        if (s.kind == RepairKind::Holes) holeSpots += s.part == 0 ? 1 : 100;
+        if (s.kind == RepairKind::Normals) turnedSpots += s.part == 2 ? 1 : 100;
+    }
+    CHECK(holeSpots == 1);
+    CHECK(turnedSpots == 1);
     checkIdempotent(r);
 }
 

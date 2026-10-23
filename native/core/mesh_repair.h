@@ -56,6 +56,7 @@ struct RepairSpot {
     Vec3 center;
     float radius = 0;    // rough size of the area
     uint32_t count = 0;  // faces involved (for holes: edges around the hole)
+    uint32_t part = 0;   // the part it is in
     bool fixed = false;
 };
 
