@@ -70,6 +70,8 @@ data class CheckUi(
     /** The report's places are on the shown geometry (markers and highlights are valid). */
     val onModel: Boolean = false,
     val selected: Int = -1,             // index into report.issues
+    /** The selected issue's faces are highlighted on the model. */
+    val highlighted: Boolean = false,
     val failed: String? = null,
     /** The user asked for a check on this model: changes to it or the settings re-run it. */
     val auto: Boolean = false,
@@ -198,7 +200,7 @@ internal class CheckManager(private val vm: ViewerViewModel) : ModelFeature {
         shownKey = key
         _state.update {
             it.copy(running = false, progress = 0f, report = withMesh(r, vm._meshCheck.value), inputs = key.inputs, current = true,
-                onModel = true, selected = -1, failed = null)
+                onModel = true, selected = -1, highlighted = false, failed = null)
         }
         if (vm.ownsView(this)) vm.engine.clearHighlight()
         vm.requestRender()
@@ -251,12 +253,16 @@ internal class CheckManager(private val vm: ViewerViewModel) : ModelFeature {
     }
 
     private fun showHighlight() {
-        if (!vm.ownsView(this)) return
+        if (!vm.ownsView(this)) {
+            _state.update { it.copy(highlighted = false) }
+            return
+        }
         val st = _state.value
         val issue = st.report?.issues?.getOrNull(st.selected)
         val shown = issue != null && issue.native >= 0 && st.onModel &&
             CheckNative.showIssue(vm.engine, shownToken, issue.native, highlightColor(issue.severity))
         if (!shown) vm.engine.clearHighlight()
+        _state.update { it.copy(highlighted = shown) }
     }
 
     /** Frames the issue: the whole model for issues about all of it, else the place, seen from the side it faces. */
@@ -386,7 +392,7 @@ internal class CheckManager(private val vm: ViewerViewModel) : ModelFeature {
         // The reports point at the replaced geometry (and would keep it in memory).
         CheckNative.clear(vm.engine)
         shownToken = 0
-        _state.update { it.copy(selected = -1, onModel = false, current = false) }
+        _state.update { it.copy(selected = -1, highlighted = false, onModel = false, current = false) }
         if (_state.value.auto && tabOpen) start(DEBOUNCE_MS)
     }
 
@@ -398,6 +404,7 @@ internal class CheckManager(private val vm: ViewerViewModel) : ModelFeature {
             refresh(0)  // the settings or the visible parts may have changed while it was closed
         } else {
             if (vm.ownsView(this)) vm.claimView(null)
+            _state.update { it.copy(highlighted = false) }
             if (_state.value.running) stop()  // like the estimate: work stops when its tab is left
         }
     }
