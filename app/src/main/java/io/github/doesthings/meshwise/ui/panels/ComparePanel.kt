@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -79,9 +80,8 @@ import io.github.doesthings.meshwise.engine.HoleKind
 import io.github.doesthings.meshwise.engine.HolePair
 import io.github.doesthings.meshwise.engine.Vec3
 import io.github.doesthings.meshwise.ui.components.PillButton
-import io.github.doesthings.meshwise.ui.components.RoundIconButton
-import io.github.doesthings.meshwise.ui.components.Segmented
 import io.github.doesthings.meshwise.ui.components.SectionLabel
+import io.github.doesthings.meshwise.ui.components.Segmented
 import io.github.doesthings.meshwise.util.Fmt
 import io.github.doesthings.meshwise.viewer.CompareAlign
 import io.github.doesthings.meshwise.viewer.CompareSelection
@@ -89,10 +89,12 @@ import io.github.doesthings.meshwise.viewer.CompareStage
 import io.github.doesthings.meshwise.viewer.CompareUi
 import io.github.doesthings.meshwise.viewer.CompareView
 import io.github.doesthings.meshwise.viewer.ViewerViewModel
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// The Deviation shading's colours (ColorBrewer RdBu, colour-blind safe); the renderer uses the same.
+// The Deviation shading's colours (ColorBrewer RdBu, colour-blind safe); the renderer uses the
+// same (fsv::deviation in native/core/renderer.h).
 internal val DevNeutral = Color(0xFFCFCFCF)
 internal val DevAddedNear = Color(0xFFF4A582)
 internal val DevAddedFar = Color(0xFFB2182B)
@@ -107,7 +109,7 @@ private val LessText = Color(0xFF3E9BFF)
 private val OkGreen = Color(0xFF59CC4D)
 private val WarnAmber = Color(0xFFF5A524)
 
-/** Analyze > Compare: pick another version of the model, align it and show what changed. */
+/** Analyze > Compare: pick another version of the model, line it up and show what changed. */
 @Composable
 internal fun CompareContent(vm: ViewerViewModel) {
     val st by vm.compare.ui.collectAsStateWithLifecycle()
@@ -117,9 +119,10 @@ internal fun CompareContent(vm: ViewerViewModel) {
     val pick = { picker.launch(arrayOf("*/*")) }
     val u = s.units
     val r = st.result
+    val error = st.error
     when {
         r == null && st.busy -> ProgressCard(st) { vm.compare.cancel() }
-        r == null && st.error != null -> ErrorCard(st.error!!, retry = if (st.other != null) ({ vm.compare.compareAgain() }) else null, onPick = pick)
+        r == null && error != null -> ErrorCard(error, retry = if (st.other != null) ({ vm.compare.compareAgain() }) else null, onPick = pick)
         r == null -> EmptyState(enabled = loading == null, onPick = pick)
         else -> ResultBody(vm, st, r, u, pick)
     }
@@ -128,19 +131,23 @@ internal fun CompareContent(vm: ViewerViewModel) {
 @Composable
 private fun EmptyState(enabled: Boolean, onPick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(52.dp).clip(CircleShape).background(scheme.primaryContainer), contentAlignment = Alignment.Center) {
-            Icon(Icons.AutoMirrored.Rounded.CompareArrows, null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(28.dp))
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp).clip(CircleShape).background(scheme.primaryContainer), contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Rounded.CompareArrows, null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                stringResource(R.string.compare_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
+            )
         }
-        Text(
-            stringResource(R.string.compare_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() },
-        )
-        Text(stringResource(R.string.compare_help), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        Text(stringResource(R.string.compare_help), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
         PrimaryAction(stringResource(R.string.compare_open), Icons.Rounded.FolderOpen, enabled, onPick)
         Text(
             stringResource(if (enabled) R.string.compare_formats else R.string.compare_wait_for_model),
             style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -163,21 +170,26 @@ private fun PrimaryAction(text: String, icon: ImageVector, enabled: Boolean = tr
 private fun ProgressCard(st: CompareUi, onCancel: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val name = st.other?.name.orEmpty()
-    val label = when (st.stage) {
-        CompareStage.Reading -> stringResource(R.string.compare_stage_reading, name)
-        CompareStage.Converting -> stringResource(R.string.compare_stage_converting, name)
-        CompareStage.Unpacking -> stringResource(R.string.compare_stage_unpacking, name)
-        CompareStage.Preparing -> stringResource(R.string.compare_stage_preparing)
-        CompareStage.LiningUp -> stringResource(R.string.compare_stage_lining_up)
-        CompareStage.Measuring -> stringResource(R.string.compare_stage_measuring)
+    val label = when {
+        name.isEmpty() && st.stage.ordinal <= CompareStage.Unpacking.ordinal -> stringResource(R.string.compare_stage_reading_file)
+        else -> when (st.stage) {
+            CompareStage.Reading -> stringResource(R.string.compare_stage_reading, name)
+            CompareStage.Converting -> stringResource(R.string.compare_stage_converting, name)
+            CompareStage.Unpacking -> stringResource(R.string.compare_stage_unpacking, name)
+            CompareStage.Preparing -> stringResource(R.string.compare_stage_preparing)
+            CompareStage.LiningUp -> stringResource(R.string.compare_stage_lining_up)
+            CompareStage.Measuring -> stringResource(R.string.compare_stage_measuring)
+        }
     }
+    val pct = (st.progress * 100).roundToInt().coerceIn(0, 100)
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(scheme.primaryContainer.copy(alpha = 0.35f)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text(stringResource(R.string.compare_progress, (st.progress * 100).roundToInt()), style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.compare_progress, pct), style = MaterialTheme.typography.labelLarge, color = scheme.primary)
         }
         LinearProgressIndicator(progress = { st.progress }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -213,40 +225,42 @@ private fun ResultBody(vm: ViewerViewModel, st: CompareUi, r: CompareSummary, u:
     val tol = st.tolerance
     val tolText = tolerance(tol, u)
     val otherName = st.other?.name.orEmpty()
-    val withinPct = (st.within * 100f).let { if (it > 99.5f && it < 100f) 99 else it.roundToInt() }
+    val withinPct = percent(st.within)
 
     // Headline (announced when a comparison finishes).
-    val headline = if (st.same) stringResource(R.string.compare_same, tolText)
-    else stringResource(R.string.compare_max, Fmt.length(r.maxAdded.toDouble(), u), Fmt.length(r.maxMissing.toDouble(), u))
+    val added = Fmt.length(r.maxAdded.toDouble(), u)
+    val missing = Fmt.length(r.maxMissing.toDouble(), u)
+    val headline = if (st.same) stringResource(R.string.compare_same, tolText) else stringResource(R.string.compare_max, added, missing)
     val sentence = if (st.same) stringResource(R.string.compare_same_a11y, tolText, otherName)
-    else stringResource(R.string.compare_max_a11y, Fmt.length(r.maxAdded.toDouble(), u), Fmt.length(r.maxMissing.toDouble(), u), otherName, withinPct, tolText)
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(scheme.primaryContainer.copy(alpha = 0.35f)).padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    else stringResource(R.string.compare_max_a11y, added, missing, otherName, withinPct, tolText)
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(scheme.primaryContainer.copy(alpha = 0.35f))
+            .padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f).semantics(mergeDescendants = true) {
-                    contentDescription = sentence
-                    liveRegion = LiveRegionMode.Polite
-                },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    if (st.same) Icons.Rounded.CheckCircle else Icons.AutoMirrored.Rounded.CompareArrows, null,
-                    tint = if (st.same) OkGreen else scheme.primary, modifier = Modifier.size(26.dp),
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.alpha(if (st.busy || st.stale) 0.5f else 1f)) {
-                    Text(headline, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2)
-                    val sub = buildList {
-                        if (!st.same) add(stringResource(R.string.compare_within, withinPct, tolText))
-                        if (otherName.isNotEmpty()) add(stringResource(R.string.compare_vs, otherName))
-                    }.joinToString(" · ")
-                    Text(sub, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
+        Row(
+            Modifier.weight(1f).semantics(mergeDescendants = true) {
+                contentDescription = sentence
+                liveRegion = LiveRegionMode.Polite
+            },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                if (st.same) Icons.Rounded.CheckCircle else Icons.AutoMirrored.Rounded.CompareArrows, null,
+                tint = if (st.same) OkGreen else scheme.primary, modifier = Modifier.size(26.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.alpha(if (st.busy || st.stale) 0.5f else 1f)) {
+                Text(headline, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                val sub = buildList {
+                    if (!st.same) add(stringResource(R.string.compare_within, withinPct, tolText))
+                    if (otherName.isNotEmpty()) add(stringResource(R.string.compare_vs, otherName))
+                }.joinToString(" · ")
+                Text(sub, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            RoundIconButton(Icons.Rounded.Close, stringResource(R.string.compare_close)) { vm.compare.close() }
+        }
+        IconButton(onClick = { vm.compare.close() }) {
+            Icon(Icons.Rounded.Close, stringResource(R.string.compare_close), modifier = Modifier.size(20.dp))
         }
     }
     if (st.busy) ProgressCard(st) { vm.compare.cancel() }
@@ -254,13 +268,15 @@ private fun ResultBody(vm: ViewerViewModel, st: CompareUi, r: CompareSummary, u:
     if (st.stale && !st.busy) Notice(Icons.Rounded.Info, scheme.primary, stringResource(R.string.compare_stale), stringResource(R.string.compare_again)) { vm.compare.compareAgain() }
 
     // Warnings about the other file.
-    if (r.unitHint > 0f) {
+    if (r.unitHint > 0f && !st.stale) {
         val text = when {
             abs(r.unitHint - 25.4f) < 0.01f -> stringResource(R.string.compare_units_inch)
             abs(r.unitHint - 10f) < 0.01f -> stringResource(R.string.compare_units_cm)
             else -> stringResource(R.string.compare_units_other, factor(1f / r.unitHint), factor(r.unitHint))
         }
-        Notice(Icons.Rounded.Straighten, WarnAmber, text, stringResource(R.string.compare_scale_action, factor(r.unitHint))) { vm.compare.applyUnitHint() }
+        Notice(Icons.Rounded.Straighten, WarnAmber, text, stringResource(R.string.compare_scale_action, factor(r.unitHint)), enabled = !st.busy) {
+            vm.compare.applyUnitHint()
+        }
     }
     if (st.scaleOther != 1f) {
         Notice(Icons.Rounded.Straighten, scheme.primary, stringResource(R.string.compare_scaled, factor(st.scaleOther)), stringResource(R.string.compare_scale_undo)) {
@@ -290,9 +306,10 @@ private fun ResultBody(vm: ViewerViewModel, st: CompareUi, r: CompareSummary, u:
     val tolLabel = stringResource(R.string.compare_tolerance)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.compare_tolerance), style = MaterialTheme.typography.bodyLarge)
+            Text(tolLabel, style = MaterialTheme.typography.bodyLarge)
             Text(stringResource(R.string.compare_tolerance_help), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
+        Spacer(Modifier.width(8.dp))
         Text("±$tolText", style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace)
     }
     Slider(
@@ -325,11 +342,7 @@ private fun ResultBody(vm: ViewerViewModel, st: CompareUi, r: CompareSummary, u:
     // Changes, largest first.
     SectionLabel(stringResource(R.string.compare_changes))
     if (st.regions.isEmpty()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.CheckCircle, null, tint = OkGreen, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.compare_no_changes, tolText), style = MaterialTheme.typography.bodyMedium)
-        }
+        OkRow(stringResource(R.string.compare_no_changes, tolText))
     } else {
         st.regions.forEachIndexed { i, g ->
             val sel = CompareSelection.Region(i)
@@ -348,15 +361,10 @@ private fun ResultBody(vm: ViewerViewModel, st: CompareUi, r: CompareSummary, u:
         }
         val same = st.holesUnchanged()
         if (same > 0) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.CheckCircle, null, tint = OkGreen, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if (changes.isEmpty()) pluralStringResource(R.plurals.compare_holes_all_same, same, same)
-                    else pluralStringResource(R.plurals.compare_holes_same, same, same),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
+            OkRow(
+                if (changes.isEmpty()) pluralStringResource(R.plurals.compare_holes_all_same, same, same)
+                else pluralStringResource(R.plurals.compare_holes_same, same, same),
+            )
         }
     }
 
@@ -379,10 +387,18 @@ private fun Hint(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-/** A one-line notice with an optional action pill. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Notice(icon: ImageVector, tint: Color, text: String, action: String?, onAction: () -> Unit) {
+private fun OkRow(text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) {}) {
+        Icon(Icons.Rounded.CheckCircle, null, tint = OkGreen, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** A notice with an icon and an optional action pill. */
+@Composable
+private fun Notice(icon: ImageVector, tint: Color, text: String, action: String?, enabled: Boolean = true, onAction: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(scheme.onSurface.copy(alpha = 0.06f)).padding(10.dp),
@@ -395,7 +411,7 @@ private fun Notice(icon: ImageVector, tint: Color, text: String, action: String?
         }
         if (action != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                PillButton(action, Modifier.heightIn(min = 48.dp), selected = true, onClick = onAction)
+                PillButton(action, Modifier.heightIn(min = 48.dp), selected = true, enabled = enabled, onClick = onAction)
             }
         }
     }
@@ -410,6 +426,7 @@ private fun Legend(tol: Float, range: Float, u: Units) {
     val tolText = tolerance(tol, u)
     val desc = stringResource(R.string.compare_legend_a11y, rangeText, tolText, rangeText)
     Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = desc }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        // Linear in the difference: beyond the range, range to tolerance, the neutral band, and back out.
         Row(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(7.dp))) {
             Box(Modifier.weight(0.06f).height(14.dp).background(DevMissingBeyond))
             Box(Modifier.weight(0.44f * (1f - t)).height(14.dp).background(Brush.horizontalGradient(listOf(DevMissingFar, DevMissingNear))))
@@ -434,15 +451,16 @@ private fun Legend(tol: Float, range: Float, u: Units) {
 @Composable
 private fun ChangeRow(index: Int, g: ChangeRegion, box: Bounds, u: Units, selected: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val title = if (g.added) stringResource(R.string.compare_added, Fmt.length(g.maxAbs.toDouble(), u)) else stringResource(R.string.compare_missing, Fmt.length(g.maxAbs.toDouble(), u))
+    val size = Fmt.length(g.maxAbs.toDouble(), u)
+    val title = stringResource(if (g.added) R.string.compare_added else R.string.compare_missing, size)
     val parts = buildList {
-        add(Fmt.area(g.area, u))
-        if (g.volume >= 0.5) add(stringResource(R.string.compare_change_volume, Fmt.volume(g.volume, u)))
+        add(area(g.area, u))
+        if (g.volume >= MIN_VOLUME_MM3) add(stringResource(R.string.compare_change_volume, volume(g.volume, u)))
         add(stringResource(near(g.centroid, box)))
         if (g.onOther) add(stringResource(R.string.compare_on_other))
     }
     val detail = parts.joinToString(" · ")
-    val desc = stringResource(R.string.compare_change_a11y, index + 1, title, detail)
+    val desc = stringResource(R.string.compare_change_a11y, index + 1, title, parts.joinToString(", "))
     ListRow(selected, desc, onClick) {
         Box(Modifier.size(28.dp).clip(CircleShape).background(if (g.added) DevAddedFar else DevMissingFar), contentAlignment = Alignment.Center) {
             Text("${index + 1}", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
@@ -474,12 +492,15 @@ private fun HoleRow(h: HolePair, tol: Float, u: Units, selected: Boolean, onClic
                 if (h.movedFar(tol)) add(moved)
                 if (h.depthChanged(tol)) add(depth)
             }
-            changes.drop(1).forEach { lines += stringResource(R.string.compare_hole_also, it.replaceFirstChar { c -> c.lowercase() }) }
+            changes.drop(1).forEach { lines += stringResource(R.string.compare_hole_also, it.replaceFirstChar { c -> c.lowercase(Locale.getDefault()) }) }
             changes.firstOrNull() ?: resized
         }
         else -> ""
     }
-    h.at.through.let { t -> if (t == 1) lines += stringResource(R.string.compare_hole_through) else if (t == 0) lines += stringResource(R.string.compare_hole_blind) }
+    when (h.at.through) {
+        1 -> lines += stringResource(R.string.compare_hole_through)
+        0 -> lines += stringResource(R.string.compare_hole_blind)
+    }
     val word = stringResource(
         when (kind) {
             HoleKind.New -> R.string.compare_hole_new_word
@@ -487,18 +508,20 @@ private fun HoleRow(h: HolePair, tol: Float, u: Units, selected: Boolean, onClic
             else -> R.string.compare_hole_changed_word
         },
     )
+    // Colours follow the material: a new hole takes material away (blue), a filled one adds it (red).
     val (icon, tint) = when (kind) {
-        HoleKind.New -> Icons.Rounded.AddCircleOutline to LessText    // a new hole takes material away
+        HoleKind.New -> Icons.Rounded.AddCircleOutline to LessText
         HoleKind.Removed -> Icons.Rounded.RemoveCircleOutline to MoreText
         else -> Icons.Rounded.ChangeCircle to WarnAmber
     }
     val detail = lines.joinToString(" · ")
-    ListRow(selected, listOf(word, title, detail).filter { it.isNotEmpty() }.joinToString(". "), onClick) {
+    ListRow(selected, listOf(word, title, lines.joinToString(", ")).filter { it.isNotEmpty() }.joinToString(". "), onClick) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(26.dp))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 2)
-            if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 2)
+            if (detail.isNotEmpty()) Text("$word · $detail", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 2)
+            else Text(word, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
     }
 }
@@ -543,44 +566,52 @@ private fun SizeTable(r: CompareSummary, u: Units) {
         }
         val rows = listOf(R.string.compare_row_x, R.string.compare_row_y, R.string.compare_row_z)
         for (axis in 0..2) {
-            SizeRow(stringResource(rows[axis], u.suffix), number(a[axis], u), number(b[axis], u), a[axis] - b[axis], signed(a[axis] - b[axis], u))
+            val d = a[axis] - b[axis]
+            SizeRow(stringResource(rows[axis], u.suffix), number(a[axis], u), number(b[axis], u), d.toDouble(), signed(d, u))
         }
         val (volThis, volUnit) = split(Fmt.volume(r.volumeThis, u))
         val dv = r.volumeThis - r.volumeOther
-        val pct = if (r.volumeOther > 0) " (%+.1f %%)".format(java.util.Locale.US, 100.0 * dv / r.volumeOther).replace('-', '−') else ""
-        SizeRow(stringResource(R.string.compare_row_volume, volUnit), volThis, split(Fmt.volume(r.volumeOther, u)).first, dv.toFloat(),
-            (if (dv >= 0) "+" else "−") + split(Fmt.volume(abs(dv), u)).first + pct)
+        val pct = if (r.volumeOther > 0) signedText("%.1f %%".format(Locale.US, 100.0 * abs(dv) / r.volumeOther), dv) else null
+        SizeRow(
+            stringResource(R.string.compare_row_volume, volUnit), volThis, split(Fmt.volume(r.volumeOther, u)).first, dv,
+            signedText(split(Fmt.volume(abs(dv), u)).first, dv), pct,
+        )
         val (areaThis, areaUnit) = split(Fmt.area(r.areaThis, u))
         val da = r.areaThis - r.areaOther
-        SizeRow(stringResource(R.string.compare_row_area, areaUnit), areaThis, split(Fmt.area(r.areaOther, u)).first, da.toFloat(),
-            (if (da >= 0) "+" else "−") + split(Fmt.area(abs(da), u)).first)
+        SizeRow(stringResource(R.string.compare_row_area, areaUnit), areaThis, split(Fmt.area(r.areaOther, u)).first, da, signedText(split(Fmt.area(abs(da), u)).first, da))
         val dt = r.trianglesThis - r.trianglesOther
-        SizeRow(stringResource(R.string.compare_row_triangles), Fmt.count(r.trianglesThis), Fmt.count(r.trianglesOther), 0f,
-            (if (dt >= 0) "+" else "−") + Fmt.count(abs(dt)))
+        SizeRow(stringResource(R.string.compare_row_triangles), Fmt.count(r.trianglesThis), Fmt.count(r.trianglesOther), 0.0, signedText(Fmt.count(abs(dt)), dt.toDouble()))
     }
 }
 
 @Composable
-private fun SizeRow(label: String, here: String, other: String, delta: Float, deltaText: String) {
+private fun SizeRow(label: String, here: String, other: String, delta: Double, deltaText: String, deltaNote: String? = null) {
     val scheme = MaterialTheme.colorScheme
-    val desc = stringResource(R.string.compare_row_a11y, label, here, other, deltaText)
+    val change = if (deltaNote != null) "$deltaText ($deltaNote)" else deltaText
+    val desc = stringResource(R.string.compare_row_a11y, label, here, other, change)
     val style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace)
+    // A change shows its sign as well as its colour (red: more here, blue: less here).
+    val color = when {
+        deltaText.all { it == '0' || it == '.' } -> scheme.onSurface
+        delta > 0.0 -> MoreText
+        delta < 0.0 -> LessText
+        else -> scheme.onSurface
+    }
     Row(Modifier.fillMaxWidth().heightIn(min = 28.dp).semantics(mergeDescendants = true) { contentDescription = desc }, verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1.25f))
         Text(here, style = style, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
         Text(other, style = style, textAlign = TextAlign.End, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-        Text(
-            deltaText, style = style, textAlign = TextAlign.End, modifier = Modifier.weight(1f),
-            color = when {
-                delta > 0f -> MoreText
-                delta < 0f -> LessText
-                else -> scheme.onSurface
-            },
-        )
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+            Text(deltaText, style = style, textAlign = TextAlign.End, color = color)
+            if (deltaNote != null) Text(deltaNote, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = color)
+        }
     }
 }
 
 // ---------------------------------------------------------------- formatting
+
+// Changes smaller than this (mm³) don't get a volume in the list.
+private const val MIN_VOLUME_MM3 = 1.0
 
 /** Digits for a tolerance so small ones don't round to zero. */
 private fun tolerance(mm: Float, u: Units): String {
@@ -593,21 +624,51 @@ private fun tolerance(mm: Float, u: Units): String {
     return Fmt.length(mm.toDouble(), u, digits)
 }
 
+/** A whole percentage that never rounds a partial fraction to 0 or 100. */
+private fun percent(f: Float): Int {
+    val p = f * 100f
+    return when {
+        p <= 0f -> 0
+        p < 1f -> 1
+        p >= 100f -> 100
+        p > 99f -> 99
+        else -> p.roundToInt()
+    }
+}
+
 /** A length without its unit (the unit is in the label). */
 private fun number(mm: Float, u: Units): String = Fmt.number(mm * u.factor, Fmt.decimals)
 
-/** A signed length without unit: "+0.50", "−0.25". */
-private fun signed(mm: Float, u: Units): String {
-    val text = Fmt.number(abs(mm) * u.factor, Fmt.decimals)
-    val zero = text.all { it == '0' || it == '.' }
-    return if (zero) text else (if (mm >= 0f) "+" else "−") + text
+/** A signed length without unit: "+0.50", "−0.25"; "0.00" for no change. */
+private fun signed(mm: Float, u: Units): String = signedText(Fmt.number(abs(mm) * u.factor, Fmt.decimals), mm.toDouble())
+
+/** Puts the sign of [value] in front of an unsigned [text], unless it reads as zero. */
+private fun signedText(text: String, value: Double): String = when {
+    text.all { it == '0' || it == '.' || it == ' ' || it == '%' } -> text
+    value > 0 -> "+$text"
+    value < 0 -> "−$text"
+    else -> text
+}
+
+/** An area: mm² below 1 cm² in metric units (the list is about small changes), else as elsewhere in the app. */
+private fun area(mm2: Double, u: Units): String = when {
+    u != Units.IN && mm2 < 100.0 -> "%.${if (mm2 < 10.0) 1 else 0}f mm²".format(Locale.US, mm2)
+    u == Units.IN && mm2 < 6.4516 -> "%.3f in²".format(Locale.US, mm2 / 645.16)
+    else -> Fmt.area(mm2, u)
+}
+
+/** A volume: mm³ below 1 cm³ in metric units, else as elsewhere in the app. */
+private fun volume(mm3: Double, u: Units): String = when {
+    u != Units.IN && mm3 < 1000.0 -> "%.${if (mm3 < 10.0) 1 else 0}f mm³".format(Locale.US, mm3)
+    u == Units.IN && mm3 < 163.87 -> "%.4f in³".format(Locale.US, mm3 / 16387.064)
+    else -> Fmt.volume(mm3, u)
 }
 
 /** "×25.4", "×0.0394". */
 private fun factor(f: Float): String = when {
-    f >= 10f -> "%.1f".format(java.util.Locale.US, f)
-    f >= 1f -> "%.2f".format(java.util.Locale.US, f).trimEnd('0').trimEnd('.')
-    else -> "%.4f".format(java.util.Locale.US, f).trimEnd('0').trimEnd('.')
+    f >= 10f -> "%.1f".format(Locale.US, f)
+    f >= 1f -> "%.2f".format(Locale.US, f).trimEnd('0').trimEnd('.')
+    else -> "%.4f".format(Locale.US, f).trimEnd('0').trimEnd('.')
 }
 
 /** Splits "12.34 cm³" into ("12.34", "cm³"). */

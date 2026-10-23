@@ -42,8 +42,22 @@ object CompareNative {
     /** Puts this model's signed differences into the engine's per-vertex values. */
     @JvmStatic external fun nativeShowScalars(h: Long): Boolean
 
-    /** Draws the other version lined up with this one: [style] 0 see-through, 1 solid. */
+    /**
+     * Draws the other version lined up with this one: [style] 0 see-through, 1 solid. With
+     * [withScalars] the Deviation shading colours it by its differences, read from this model's
+     * side like the heat map.
+     */
     @JvmStatic external fun nativeShowOverlay(h: Long, style: Int, argb: Int, withScalars: Boolean): Boolean
+
+    /**
+     * Tints the triangles of change region [index] of [nativeRegions] for [tol]: on this model, or
+     * on the other version when the region was found there (it must be shown as the overlay).
+     * Linear in the triangle count: call it off the main thread.
+     */
+    @JvmStatic external fun nativeHighlightRegion(h: Long, tol: Float, index: Int, argb: Int): Boolean
+
+    /** For tests: [overlay shown, shown model hidden, highlight shown]; null with a released engine. */
+    @JvmStatic external fun nativeViewState(h: Long): BooleanArray?
 
     /** Progress below this is preparing the models, from here lining them up... */
     const val LINING_UP = 0.2f

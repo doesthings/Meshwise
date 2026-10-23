@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 /** What the Compare tab shows on the model. */
 enum class CompareView { Differences, Overlay, Other }
@@ -46,7 +47,10 @@ data class OtherFile(val name: String, val format: String = "", val triangles: L
 
 /** A list item picked in the panel or by tapping its marker. */
 sealed interface CompareSelection {
+    /** Index into [CompareUi.regions]. */
     data class Region(val index: Int) : CompareSelection
+
+    /** Index into [CompareUi.holes]. */
     data class Hole(val index: Int) : CompareSelection
 }
 
@@ -83,20 +87,31 @@ data class CompareUi(
     /** Nothing differs by more than the tolerance. */
     val same: Boolean get() = result != null && result.maxAdded <= tolerance && result.maxMissing <= tolerance
 
+    /** The heat map's colour range (mm). */
     val range: Float get() = result?.range(tolerance) ?: (3f * tolerance)
 
-    /** Holes worth listing (changed, new or removed) for the current tolerance, and the unchanged count. */
+    /** Holes worth listing (changed, new or removed) for the current tolerance, with their [holes] index. */
     fun holeChanges(): List<IndexedValue<HolePair>> = holes.withIndex().filter { it.value.kind(tolerance) != HoleKind.Same }
+
     fun holesUnchanged(): Int = holes.count { it.kind(tolerance) == HoleKind.Same }
 
     companion object {
         const val DEFAULT_TOLERANCE = 0.1f
+
         /** Tolerance slider stops (mm), roughly logarithmic. */
         val TOLERANCES = listOf(0.02f, 0.03f, 0.05f, 0.075f, 0.1f, 0.15f, 0.2f, 0.3f, 0.5f, 0.75f, 1f)
     }
 }
 
-/** Compares the shown model with another version of it (Analyze > Compare). */
+/**
+ * Compares the shown model with another version of it (Analyze > Compare).
+ *
+ * The other file is read with the app's opener (in the tab, not the full-screen loader) and handed
+ * to the engine's compare slot, which keeps it until the comparison is closed or another file is
+ * shown. Comparing runs natively off the main thread with progress and Cancel; the tolerance only
+ * regroups the last result. Turning or repairing the model makes the result stale: it is compared
+ * again on its own while the tab is open, or when the tab opens next.
+ */
 internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
     private val _ui = MutableStateFlow(CompareUi())
     val ui: StateFlow<CompareUi> = _ui.asStateFlow()
@@ -104,9 +119,16 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
     private var loadJob: Job? = null
     private var runJob: Job? = null
     private var regionJob: Job? = null
-    // Settings of the last finished comparison (restored when a newer one is cancelled).
+    private var highlightJob: Job? = null
+
+    // Bumped whenever the other version is dropped or replaced, so a native clear deferred until
+    // stopped jobs finish never drops a newer file.
+    private var generation = 0
+
+    // Settings of the last finished comparison (put back when a newer one is cancelled).
     private var ranAlign = CompareAlign.Auto
     private var ranScale = 1f
+
     // Identifies our per-vertex values in the engine (see ViewerViewModel.claimScalars).
     private val scalarsToken = Any()
 
@@ -114,7 +136,7 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
         // Two CAD files converting at once share the converter process (cancelling one can
         // cancel the other), so the other version stops loading when the main model starts.
         vm.viewModelScope.launch {
-            vm.loading.collect { if (it != null && loadJob?.isActive == true) cancel() }
+            vm.loading.collect { if (it != null && loadJob?.isActive == true) close() }
         }
     }
 
@@ -123,6 +145,8 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
     /** The Compare tab is on screen with a model. */
     private val visible: Boolean
         get() = vm._tool.value == Tool.Analyze && vm._analyzeTab.value == AnalyzeTab.Compare && vm._model.value != null
+
+    private val working: Boolean get() = loadJob?.isActive == true || runJob?.isActive == true
 
     // ------------------------------------------------------------------ actions
 
@@ -135,35 +159,28 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
             vm.emit(vm.app.getString(R.string.compare_wait_for_model))
             return
         }
-        val prevLoad = loadJob
-        val prevRun = runJob
-        prevLoad?.cancel()
-        prevRun?.cancel()
-        regionJob?.cancel()
+        val stopped = stopJobs()
+        val gen = ++generation
         releaseView()
-        _ui.update {
-            CompareUi(tolerance = it.tolerance, align = it.align, busy = true, stage = CompareStage.Reading, other = OtherFile(""), runs = it.runs)
-        }
+        vm.dropScalars(scalarsToken)
+        _ui.update { CompareUi(tolerance = it.tolerance, align = it.align, busy = true, other = OtherFile(""), runs = it.runs) }
+        if (visible) vm.applyAnalyzeMode()
         val opener = vm.app.opener
         loadJob = vm.viewModelScope.launch {
-            // Native work of the previous file or run must stop before the slot changes.
-            prevLoad?.cancelAndJoin()
-            prevRun?.cancelAndJoin()
+            // Native work on the previous file must stop before the slot changes.
+            stopped.forEach { it.join() }
             CompareNative.nativeClear(handle)
-            vm.dropScalars(scalarsToken)
             var loaded: LoadedModel? = null
-            var name = "model"
+            var name = source.displayName()
             try {
                 withContext(Dispatchers.IO) { runCatching { opener.meta(source) }.getOrNull() }?.let { name = it.name }
                 _ui.update { it.copy(other = OtherFile(name)) }
-                // Assigned inside the block so a cancel racing the end of loading still frees it.
                 withContext(Dispatchers.Default) {
-                    loaded = opener.open(source) { stage, p ->
-                        _ui.update { it.copy(stage = stage.toCompareStage(), progress = LOAD_SHARE * p.coerceIn(0f, 1f)) }
-                    }
+                    // Assigned inside the block so a cancel racing the end of loading still frees it.
+                    loaded = opener.open(source) { stage, p -> progress(stage.toCompareStage(), LOAD_SHARE * p.coerceIn(0f, 1f)) }
                 }
-                val l = loaded!!
-                if (vm._model.value == null) return@launch
+                val l = loaded ?: return@launch
+                if (vm._model.value == null || gen != generation) return@launch
                 _ui.update { it.copy(other = OtherFile(l.displayName, l.format.label, l.info.triangles)) }
                 CompareNative.nativeSetOther(handle, l.take())
             } catch (e: CancellationException) {
@@ -173,15 +190,15 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
                 val msg = when (e) {
                     is CadCrashException -> vm.app.getString(R.string.cad_crashed)
                     is CadUnavailableException -> vm.app.getString(R.string.cad_unavailable)
-                    else -> vm.app.getString(R.string.open_failed, name) + ": " + (e.message ?: e.javaClass.simpleName)
+                    else -> vm.app.getString(R.string.compare_open_failed, name, reason(e))
                 }
                 _ui.update { it.copy(busy = false, error = msg, other = null) }
                 return@launch
             } finally {
                 loaded?.dispose()
             }
-            // The user asked to compare: go straight on (as its own job, so a model change
-            // while it runs is noticed like any other).
+            // The user asked to compare: go straight on (as its own job, so a model change while
+            // it runs is handled like any other).
             startRun(0, LOAD_SHARE)
         }
     }
@@ -196,21 +213,22 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
         val prev = runJob
         prev?.cancel()
         regionJob?.cancel()
+        highlightJob?.cancel()
         _ui.update { it.copy(busy = true, stage = if (base > 0f) it.stage else CompareStage.Preparing, progress = base, error = null) }
         runJob = vm.viewModelScope.launch {
             val self = currentCoroutineContext()[Job]
             try {
-                prev?.cancelAndJoin()
+                prev?.join()
                 if (delayMs > 0) delay(delayMs)
                 compare(base)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 Log.w(TAG, "compare failed", e)
-                _ui.update { it.copy(busy = false, error = vm.app.getString(R.string.compare_failed) + ": " + (e.message ?: e.javaClass.simpleName)) }
+                _ui.update { it.copy(busy = false, error = vm.app.getString(R.string.compare_failed, reason(e))) }
             } finally {
                 // Stopped without a newer run taking over (e.g. the model changed off screen).
-                if (runJob === self && _ui.value.busy && loadJob?.isActive != true) _ui.update { it.copy(busy = false) }
+                if (runJob === self && loadJob?.isActive != true) _ui.update { if (it.busy) it.copy(busy = false) else it }
             }
         }
     }
@@ -225,10 +243,10 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
         val h = handle
         val job = currentCoroutineContext()[Job]
         val model = vm._model.value
-        _ui.update { it.copy(busy = true, stage = CompareStage.Preparing, progress = base, error = null) }
+        progress(CompareStage.Preparing, base)
         val parsed = withContext(Dispatchers.Default) {
             val progress = NativeProgress { f ->
-                _ui.update { it.copy(stage = stageOf(f), progress = base + (1f - base) * f.coerceIn(0f, 1f)) }
+                progress(stageOf(f), base + (1f - base) * f.coerceIn(0f, 1f))
                 job?.isActive != false
             }
             val summary = CompareNative.nativeRun(h, align.ordinal, tol, scale, placement, progress)?.let(CompareSummary::parse)
@@ -238,7 +256,7 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
         }
         currentCoroutineContext().ensureActive()
         if (parsed == null) {
-            // The model went away meanwhile (a new one is on its way and will reset us).
+            // The model or the other version went away meanwhile (whoever did that resets us).
             _ui.update { it.copy(busy = false) }
             return
         }
@@ -248,17 +266,17 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
             it.copy(
                 busy = false, result = parsed.summary, regions = parsed.regions, regionTotal = parsed.total, holes = parsed.holes,
                 histogram = parsed.histogram, stale = false, selected = null, error = null, runs = it.runs + 1,
-                // A tolerance moved while comparing gets its regions below.
             )
         }
         vm.dropScalars(scalarsToken)
-        if (_ui.value.tolerance != tol) regroup(force = true)
         if (vm._model.value !== model) {
             // Turned or repaired while comparing: this result is for the old shape.
             _ui.update { it.copy(stale = true) }
             if (visible) startRun(RERUN_DELAY_MS, 0f)
             return
         }
+        // A tolerance moved while comparing gets its regions now.
+        if (_ui.value.tolerance != tol) regroup(force = true)
         applyView()
     }
 
@@ -269,6 +287,11 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
         val holes: List<HolePair>,
         val histogram: DeviationHistogram?,
     )
+
+    // Progress from any thread; small steps are skipped so the panel isn't rebuilt thousands of times.
+    private fun progress(stage: CompareStage, p: Float) {
+        _ui.update { if (it.stage == stage && abs(it.progress - p) < 0.004f) it else it.copy(stage = stage, progress = p) }
+    }
 
     /** Stops reading or comparing. Cancelling a newer comparison leaves the last one shown. */
     fun cancel() {
@@ -284,18 +307,14 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
 
     /** Ends the comparison: frees the other version and puts the view back. */
     fun close() {
-        loadJob?.cancel()
-        runJob?.cancel()
-        regionJob?.cancel()
-        val jobs = listOfNotNull(loadJob, runJob, regionJob)
+        val stopped = stopJobs()
+        val gen = ++generation
         _ui.update { CompareUi(tolerance = it.tolerance, align = it.align, runs = it.runs) }
         releaseView()
         vm.dropScalars(scalarsToken)
-        vm.viewModelScope.launch {
-            jobs.forEach { it.join() }
-            if (loadJob?.isActive != true && runJob?.isActive != true) CompareNative.nativeClear(handle)
-        }
+        clearNativeAfter(stopped, gen)
         if (visible) vm.applyAnalyzeMode()
+        vm.requestRender()
     }
 
     fun clearError() = _ui.update { it.copy(error = null) }
@@ -314,8 +333,8 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
 
     /** Scales the other version by the units factor the comparison suggested (and compares again). */
     fun applyUnitHint() {
-        val hint = _ui.value.result?.unitHint ?: return
-        if (hint <= 0f) return
+        val hint = _ui.value.current?.unitHint ?: return
+        if (hint <= 0f || _ui.value.busy) return
         _ui.update { it.copy(scaleOther = it.scaleOther * hint) }
         compareAgain()
     }
@@ -332,29 +351,38 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
         val v = t.coerceIn(CompareUi.TOLERANCES.first(), CompareUi.TOLERANCES.last())
         if (_ui.value.tolerance == v) return
         _ui.update { it.copy(tolerance = v, selected = null) }
+        highlight()
         if (visible) vm.applyAnalyzeMode()
         regroup()
     }
 
     // Regroups the changes for the current tolerance (cheap: no new measuring).
     private fun regroup(force: Boolean = false) {
-        if (_ui.value.current == null || !force && (runJob?.isActive == true || loadJob?.isActive == true)) return
+        if (_ui.value.current == null || !force && working) return
         regionJob?.cancel()
         val h = handle
         regionJob = vm.viewModelScope.launch {
-            delay(60) // coalesce slider moves
+            delay(REGROUP_DELAY_MS) // coalesces slider moves
             val tol = _ui.value.tolerance
-            val (regions, total) = withContext(Dispatchers.Default) { ChangeRegion.parse(CompareNative.nativeRegions(h, tol)) }
-            ensureActive()
-            _ui.update { if (it.tolerance == tol && it.current != null) it.copy(regions = regions, regionTotal = total) else it }
+            val parsed = try {
+                withContext(Dispatchers.Default) { ChangeRegion.parse(CompareNative.nativeRegions(h, tol)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "regrouping the changes failed", e)
+                return@launch
+            }
+            val (regions, total) = parsed
+            _ui.update { if (it.tolerance == tol && it.current != null) it.copy(regions = regions, regionTotal = total, selected = null) else it }
         }
     }
 
-    /** Picks a change or a hole: the camera flies there and its marker grows. */
+    /** Picks a change or a hole (null: none): the camera flies there, its marker grows and its row shows. */
     fun select(sel: CompareSelection?) {
         _ui.update { it.copy(selected = sel) }
+        highlight()
         val p = sel?.let { positionOf(_ui.value, it) } ?: return
-        vm.engine.focusPoint(p, 1.8f)
+        vm.engine.focusPoint(p, FOCUS_ZOOM)
         vm.requestRender()
     }
 
@@ -400,42 +428,77 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
                 e.setHideMain(ok)
             }
         }
+        highlight()
         vm.applyAnalyzeMode()
         vm.requestRender()
     }
 
+    // Tints the selected change in the Overlay view, where nothing else colours it (the heat map
+    // already does in the other views).
+    private fun highlight() {
+        highlightJob?.cancel()
+        if (!vm.ownsView(this)) return
+        val st = _ui.value
+        val sel = st.selected as? CompareSelection.Region
+        val region = sel?.let { st.regions.getOrNull(it.index) }
+        if (!visible || st.current == null || st.view != CompareView.Overlay || region == null || regionJob?.isActive == true) {
+            vm.engine.clearHighlight()
+            vm.requestRender()
+            return
+        }
+        val h = handle
+        val tol = st.tolerance
+        val argb = if (region.added) ADDED_ARGB else MISSING_ARGB
+        highlightJob = vm.viewModelScope.launch {
+            val ok = try {
+                withContext(Dispatchers.Default) { CompareNative.nativeHighlightRegion(h, tol, sel.index, argb) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                false
+            }
+            if (!ok) vm.engine.clearHighlight()
+            vm.requestRender()
+        }
+    }
+
     private fun releaseView() {
+        highlightJob?.cancel()
         if (vm.ownsView(this)) vm.claimView(null)
+    }
+
+    // Cancels every job and returns them, to be joined before the native slot changes.
+    private fun stopJobs(): List<Job> {
+        val jobs = listOfNotNull(loadJob, runJob, regionJob, highlightJob)
+        jobs.forEach { it.cancel() }
+        return jobs
+    }
+
+    // Frees the other version once the stopped jobs are done, unless a newer file came meanwhile.
+    private fun clearNativeAfter(stopped: List<Job>, gen: Int) {
+        if (stopped.all { it.isCompleted }) {
+            CompareNative.nativeClear(handle)
+            return
+        }
+        vm.viewModelScope.launch {
+            stopped.forEach { it.join() }
+            if (gen == generation) CompareNative.nativeClear(handle)
+        }
     }
 
     // ------------------------------------------------------------------ hooks
 
-    override fun onModelInstalled() = reset()
+    override fun onModelInstalled() = close()
 
-    override fun onModelClosed() = reset()
-
-    private fun reset() {
-        loadJob?.cancel()
-        runJob?.cancel()
-        regionJob?.cancel()
-        val jobs = listOfNotNull(loadJob, runJob, regionJob)
-        _ui.update { CompareUi(tolerance = it.tolerance, align = it.align, runs = it.runs) }
-        vm.dropScalars(scalarsToken)
-        val h = handle
-        if (jobs.isEmpty()) CompareNative.nativeClear(h)
-        else vm.viewModelScope.launch {
-            jobs.forEach { it.join() }
-            // A newer file may have been opened for comparing meanwhile.
-            if (loadJob?.isActive != true && runJob?.isActive != true) CompareNative.nativeClear(h)
-        }
-    }
+    override fun onModelClosed() = close()
 
     override fun onModelChanged() {
         val st = _ui.value
         if (st.other == null || st.result == null && !st.busy) return
-        if (loadJob?.isActive == true) return  // compares the new geometry when it is loaded
+        if (loadJob?.isActive == true) return // compares the new geometry once it is loaded
         _ui.update { it.copy(stale = true, selected = null) }
         releaseView()
+        vm.dropScalars(scalarsToken)
         if (visible) compareAgain(RERUN_DELAY_MS) else runJob?.cancel()
     }
 
@@ -452,6 +515,7 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
     }
 
     override fun onBack(): Boolean {
+        // Back from the overlay views returns to the heat map before it leaves the tool.
         if (!visible || _ui.value.view == CompareView.Differences || _ui.value.current == null) return false
         setView(CompareView.Differences)
         return true
@@ -477,25 +541,38 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
         st.holeChanges().forEach { (i, h) -> consider(CompareSelection.Hole(i), h.at.center) }
         val hit = best
         if (hit == null) {
-            if (st.selected != null) _ui.update { it.copy(selected = null) }
+            if (st.selected != null) {
+                _ui.update { it.copy(selected = null) }
+                highlight()
+            }
             return false
         }
         _ui.update { it.copy(selected = if (it.selected == hit) null else hit) }
+        highlight()
         return true
     }
 
-    override fun jobs(): List<Job> = listOfNotNull(loadJob, runJob, regionJob)
+    override fun jobs(): List<Job> = listOfNotNull(loadJob, runJob, regionJob, highlightJob)
 
     companion object {
         private const val TAG = "Meshwise"
+
         // The share of the progress bar for reading the other file, when it is compared after.
         private const val LOAD_SHARE = 0.4f
         private const val RERUN_DELAY_MS = 250L
+        private const val REGROUP_DELAY_MS = 60L
         private const val TAP_DP = 26f
+        private const val FOCUS_ZOOM = 1.8f
+
         /** The other version as a see-through ghost: a neutral blue-grey. */
         const val GHOST_ARGB = 0x8C8FA6BF.toInt()
+
         /** The other version shown on its own (coloured by its differences with the Deviation shading). */
         const val OTHER_ARGB = 0xFFC8CCD2.toInt()
+
+        /** Tints for the selected change in the Overlay view (the Deviation "far" colours). */
+        const val ADDED_ARGB = 0xD9B2182B.toInt()
+        const val MISSING_ARGB = 0xD92166AC.toInt()
 
         fun stageOf(f: Float) = when {
             f < CompareNative.LINING_UP -> CompareStage.Preparing
@@ -508,6 +585,14 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
             LoadStage.Cad -> CompareStage.Converting
             LoadStage.Unpacking -> CompareStage.Unpacking
         }
+
+        private fun ModelSource.displayName(): String = when (this) {
+            is ModelSource.FromFile -> file.name
+            is ModelSource.FromAsset -> path.substringAfterLast('/')
+            is ModelSource.FromUri -> uri.lastPathSegment?.substringAfterLast('/') ?: ""
+        }
+
+        private fun reason(e: Throwable): String = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
 
         /** Where a list item sits on the model. */
         fun positionOf(st: CompareUi, sel: CompareSelection): Vec3? = when (sel) {

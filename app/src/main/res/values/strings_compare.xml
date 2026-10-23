@@ -11,6 +11,7 @@
     <string name="compare_close">Close comparison</string>
 
     <!-- Progress -->
+    <string name="compare_stage_reading_file">Reading the file…</string>
     <string name="compare_stage_reading">Reading %1$s…</string>
     <string name="compare_stage_converting">Converting %1$s…</string>
     <string name="compare_stage_unpacking">Unpacking %1$s…</string>
@@ -20,7 +21,8 @@
     <string name="compare_progress">%1$d %%</string>
 
     <!-- Errors -->
-    <string name="compare_failed">Could not compare the models</string>
+    <string name="compare_failed">Could not compare the models: %1$s</string>
+    <string name="compare_open_failed">Could not open %1$s: %2$s</string>
     <string name="compare_try_again">Try again</string>
     <string name="compare_choose_another">Choose another file</string>
 
@@ -39,7 +41,7 @@
     <string name="compare_view_overlay">Overlay</string>
     <string name="compare_view_other">Other</string>
     <string name="compare_view_overlay_help">The other version is the see-through shape. Where it shows outside this model, this model is missing material.</string>
-    <string name="compare_view_other_help">The other version on its own, coloured the same way: red where it sticks out of this model, blue where it lies inside it.</string>
+    <string name="compare_view_other_help">The other version on its own, coloured from this model\'s side: blue where it has material this model is missing, red where this model has more.</string>
     <string name="compare_legend_missing">Missing here</string>
     <string name="compare_legend_added">Added here</string>
     <string name="compare_legend_a11y">Colour scale: blue where material is missing here, darkest at %1$s or more; grey within plus or minus %2$s; red where material is added here, darkest at %3$s or more.</string>
@@ -66,7 +68,6 @@
     <string name="compare_no_changes">No changes larger than ±%1$s.</string>
     <string name="compare_added">+%1$s added</string>
     <string name="compare_missing">−%1$s missing</string>
-    <string name="compare_change_detail">%1$s · %2$s</string>
     <string name="compare_change_volume">about %1$s</string>
     <string name="compare_on_other">seen on the other version</string>
     <string name="compare_near_top">near the top</string>
