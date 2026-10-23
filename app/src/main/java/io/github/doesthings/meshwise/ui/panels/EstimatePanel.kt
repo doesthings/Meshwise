@@ -64,7 +64,8 @@ import io.github.doesthings.meshwise.viewer.ViewerViewModel
 import java.util.Locale
 import kotlin.math.abs
 
-private val LayerHeights = listOf(0.12f, 0.16f, 0.2f, 0.24f, 0.28f)
+/** The layer heights offered in Print > Estimate and Print > Check. */
+internal val LayerHeights = io.github.doesthings.meshwise.viewer.CheckManager.LAYER_HEIGHTS
 
 /** The estimate's result, kept in view above the settings while they scroll. */
 @Composable

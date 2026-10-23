@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
+#include <memory>
 #include <string>
 
 #include "loaders.h"
@@ -44,7 +46,7 @@ int usage() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2) return usage();
+    if (argc < 2 || std::strcmp(argv[1], "--help") == 0 || std::strcmp(argv[1], "-h") == 0) return usage();
     std::string path = argv[1];
     float nozzle = 0.4f, layer = 0.2f;
     const Material* mat = &kMaterials[0];
@@ -89,12 +91,22 @@ int main(int argc, char** argv) {
     }
 
     auto t0 = std::chrono::steady_clock::now();
-    auto file = MappedFile::fromPath(path);
-    LoadRequest req;
-    req.name = path;
-    size_t dot = path.find_last_of('.');
-    req.ext = dot == std::string::npos ? "" : path.substr(dot + 1);
-    auto m = loadModel(*file, req, nullptr);
+    std::unique_ptr<Model> m;
+    try {
+        auto file = MappedFile::fromPath(path);
+        LoadRequest req;
+        req.name = path;
+        size_t dot = path.find_last_of('.');
+        req.ext = dot == std::string::npos ? "" : path.substr(dot + 1);
+        m = loadModel(*file, req, nullptr);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "cannot load %s: %s\n", path.c_str(), e.what());
+        return 1;
+    }
+    if (!m || m->triangleCount() == 0) {
+        std::fprintf(stderr, "no triangles in %s\n", path.c_str());
+        return 1;
+    }
     const double loadMs = ms(t0);
 
     CheckOptions o;

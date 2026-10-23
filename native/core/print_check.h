@@ -17,7 +17,7 @@ enum class CheckKind : int {
     BuildVolume = 0,  // variant: 0 too big, 1 fits only turned 90°, 2 little room at the edge, 3 more room turned
     LayerSettings,    // variant: 0 thicker than the nozzle, 1 over 75 % of it, 2 under 25 % of it
     ThinWall,         // value: thinnest wall (mm), limit: what prints; extra: length of the thin part (mm)
-    SmallDetail,      // variant: 0 narrower than a line, 1 small; value: width (mm)
+    SmallDetail,      // variant: 0 narrower than a line, 1 a pin under two lines wide (a tip); value: width (mm)
     SmallHole,        // value: diameter (mm, typical over its height), extra: smallest diameter
     ThinPlate,        // variant: 0 thinner than a layer (value: at most this thick), 1 one layer thick
     Island,           // starts in mid-air; value: area (mm²)

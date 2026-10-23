@@ -338,6 +338,8 @@ CheckReport checkPrintability(const Model& m, const CheckOptions& o, Progress pr
         } else if (width < w) {
             is.limit = w;
         } else if (t.layers >= 3) {
+            // A pin or spike under two lines wide prints, but weak: a tip.
+            is.severity = Severity::Tip;
             is.variant = 1;
             is.limit = 2 * w;
         } else {
