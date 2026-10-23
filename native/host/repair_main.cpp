@@ -1,6 +1,6 @@
 // fsv_repair: finds and fixes mesh problems from the command line (native/core/mesh_repair.h).
 //   fsv_repair model.stl [options]
-//     --scan               only report what a repair would find
+//     --scan               report what a repair would find, change nothing
 //     --all                also fill large holes (default: everything except large holes)
 //     --without k1,k2      leave these repairs out; --only k1,k2 runs just these
 //                          (kinds: degenerate, duplicates, nonmanifold, normals, holes, largeholes, shells)
@@ -84,7 +84,7 @@ int main(int argc, char** argv) {
     if (argc < 2 || help) {
         std::fprintf(help ? stdout : stderr,
                      "usage: fsv_repair model [options]\n"
-                     "  --scan             only report what a repair would find\n"
+                     "  --scan             report what a repair would find, change nothing\n"
                      "  --all              also fill large holes (default: every repair except large holes)\n"
                      "  --without k1,k2    leave these repairs out\n"
                      "  --only k1,k2       run just these repairs\n"

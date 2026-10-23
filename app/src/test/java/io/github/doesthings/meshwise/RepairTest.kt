@@ -327,7 +327,10 @@ class RepairTest {
         vm.repair.setView(RepairView.Before)
         assertTrue(vm.repair.ui.value.showingBefore)
         assertTrue(vm.ownsView(vm.repair))
-        vm.repair.setView(RepairView.After)
+        // Back leaves the "Before" view first, then the tool.
+        assertTrue(vm.back())
+        assertEquals(RepairView.After, vm.repair.ui.value.view)
+        assertEquals(Tool.Analyze, vm.tool.value)
 
         // A tap on a marker selects it; a tap on empty space does not.
         vm.onFrameRendered()

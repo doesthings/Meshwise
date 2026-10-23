@@ -25,6 +25,8 @@
     <string name="repair_details">Details</string>
     <string name="repair_details_show">Show details</string>
     <string name="repair_details_hide">Hide details</string>
+    <string name="repair_expanded">Expanded</string>
+    <string name="repair_collapsed">Collapsed</string>
 
     <!-- Problems found -->
     <plurals name="repair_problems_found">

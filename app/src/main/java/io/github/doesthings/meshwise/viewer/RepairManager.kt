@@ -93,6 +93,13 @@ internal class RepairManager(private val vm: ViewerViewModel) : ModelFeature {
         applyView()
     }
 
+    /** Back from the "Before" view returns to the repaired model first. */
+    override fun onBack(): Boolean {
+        if (!active || !_ui.value.showingBefore) return false
+        setView(RepairView.After)
+        return true
+    }
+
     /** Taps on a marker select it. */
     override fun onTap(x: Float, y: Float): Boolean {
         if (!active) return false

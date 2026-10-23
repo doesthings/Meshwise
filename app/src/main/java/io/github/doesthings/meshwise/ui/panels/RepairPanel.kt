@@ -463,12 +463,13 @@ private fun Details(scan: RepairScan?, check: MeshCheck?) {
     val scheme = MaterialTheme.colorScheme
     val label = stringResource(R.string.repair_details)
     val action = stringResource(if (open) R.string.repair_details_hide else R.string.repair_details_show)
+    val state = stringResource(if (open) R.string.repair_expanded else R.string.repair_collapsed)
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClickLabel = action, role = Role.Button) { open = !open }
-            .semantics(mergeDescendants = true) { stateDescription = action }
+            .semantics(mergeDescendants = true) { stateDescription = state }
             .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
