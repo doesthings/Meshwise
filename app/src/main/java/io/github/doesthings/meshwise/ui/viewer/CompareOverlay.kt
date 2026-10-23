@@ -95,7 +95,9 @@ private fun DrawScope.drawMarkers(
     numberStyle: TextStyle,
 ) {
     var label: (() -> Unit)? = null  // the selected item's label, drawn over every marker
-    // Holes: the rims of this model's hole (solid) and the other's (dashed), coloured by kind.
+    // Holes: the rim facing the camera, coloured by kind; the selected one shows both ends of
+    // this model's hole (solid) and the other's (dashed).
+    val dashed = PathEffect.dashPathEffect(floatArrayOf(12f, 9f))
     holes.take(MAX_MARKERS).forEach { (i, h) ->
         val selected = st.selected == CompareSelection.Hole(i)
         val color = when (h.kind(tol)) {
@@ -104,8 +106,8 @@ private fun DrawScope.drawMarkers(
             else -> HoleChanged
         }
         val width = (if (selected) 3.5f else 2.2f).dp.toPx()
-        h.here?.let { drawHole(camera, it, color, width, null) }
-        h.other?.let { drawHole(camera, it, if (h.here == null) color else color.copy(alpha = 0.8f), width, PathEffect.dashPathEffect(floatArrayOf(12f, 9f))) }
+        h.here?.let { drawHole(camera, it, color, width, null, both = selected) }
+        h.other?.let { if (selected || h.here == null) drawHole(camera, it, color, width, dashed, both = selected) }
         if (selected && selectedLabel != null) camera.project(h.at.center)?.let { o ->
             label = { labelBox(measurer, selectedLabel, o + Offset(0f, -34.dp.toPx()), color) }
         }
@@ -130,12 +132,13 @@ private fun DrawScope.drawMarkers(
     label?.invoke()
 }
 
-// A hole's rims at both ends of its wall.
-private fun DrawScope.drawHole(cam: CameraFrame, h: HoleInfo, color: Color, width: Float, effect: PathEffect?) {
+// A hole's rim at the end of its wall facing the camera, or at both ends.
+private fun DrawScope.drawHole(cam: CameraFrame, h: HoleInfo, color: Color, width: Float, effect: PathEffect?, both: Boolean) {
     val axis = h.axis.normalized()
     val u = (if (kotlin.math.abs(axis.z) < 0.9f) axis.cross(Vec3(0f, 0f, 1f)) else axis.cross(Vec3(1f, 0f, 0f))).normalized()
     val v = axis.cross(u)
-    for (end in listOf(-0.5f, 0.5f)) {
+    val near = if (axis.dot(cam.forward) > 0f) -0.5f else 0.5f
+    for (end in if (both) listOf(-0.5f, 0.5f) else listOf(near)) {
         val c = h.center + axis * (h.depth * end)
         val path = Path()
         var started = false
