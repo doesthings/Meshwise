@@ -3,7 +3,11 @@ package io.github.doesthings.meshwise
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import io.github.doesthings.meshwise.data.ModelSource
+import io.github.doesthings.meshwise.engine.ChangeRegion
 import io.github.doesthings.meshwise.engine.CompareNative
+import io.github.doesthings.meshwise.engine.CompareSummary
+import io.github.doesthings.meshwise.engine.DeviationHistogram
+import io.github.doesthings.meshwise.engine.HolePair
 import io.github.doesthings.meshwise.engine.HoleKind
 import io.github.doesthings.meshwise.engine.ShadingMode
 import io.github.doesthings.meshwise.viewer.AnalyzeTab
@@ -321,6 +325,37 @@ class CompareTest {
         vm.closeModel()
         assertNull(ui.result)
         await { !CompareNative.nativeHasOther(vm.engine.handle) }
+    }
+
+    @Test
+    fun resultLayoutsAreReadSafely() {
+        // Half the surface under 0.01 mm, the rest spread evenly (in log steps) up to 1 mm.
+        val bins = FloatArray(8) { 0.5f / 8 }
+        val h = DeviationHistogram(0.01f, 1f, 0.5f, bins)
+        assertEquals(0.5f, h.within(0.005f), 1e-6f)
+        assertEquals(0.75f, h.within(0.1f), 1e-4f) // halfway in log space
+        assertEquals(1f, h.within(2f), 1e-6f)
+        var last = 0f
+        for (t in CompareUi.TOLERANCES) {
+            val w = h.within(t)
+            assertTrue(w >= last)
+            last = w
+        }
+        assertEquals(0.1f, h.quantile(0.75f), 1e-3f)
+        assertEquals(0.01f, h.quantile(0.2f), 1e-6f)
+        assertNull(DeviationHistogram.parse(floatArrayOf(1f)))
+
+        // Truncated or inconsistent arrays give nothing rather than a crash.
+        assertTrue(HolePair.parse(null).isEmpty())
+        assertTrue(HolePair.parse(floatArrayOf(2f, 0f, 1f)).isEmpty())
+        assertTrue(ChangeRegion.parse(floatArrayOf(5f, 3f)).first.isEmpty())
+        assertNull(CompareSummary.parse(DoubleArray(10)))
+        // A pair pointing at a hole that isn't there keeps the other side.
+        val one = floatArrayOf(1f, 0f, 1f, 0f, 1f, 2f, 3f, 0f, 0f, 1f, 3f, 5f, 1f, 2f, 0f, 9f, 0.2f, 0f, 0f)
+        val pairs = HolePair.parse(one)
+        assertEquals(1, pairs.size)
+        assertEquals(HoleKind.New, pairs[0].kind(0.1f))
+        assertEquals(6f, pairs[0].here!!.diameter)
     }
 
     @Test
