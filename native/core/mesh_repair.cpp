@@ -28,6 +28,7 @@ constexpr size_t kEarClipMaxEdges = 5000;     // planar holes up to this size ar
 constexpr uint32_t kLooseFaces = 25;          // open pieces with fewer faces are debris...
 constexpr double kDebrisArea = 0.005;         // ...and so are pieces this small next to the part's largest
 constexpr double kDebrisVolume = 1e-4;
+constexpr float kCrackShare = 0.25f;          // cracks are snapped shut when narrower than this share of the edges there
 
 // Face flags.
 enum : uint8_t {
@@ -576,7 +577,9 @@ uint32_t fixDuplicates(Work& w, bool apply, bool onlyMarked, Progress prog) {
 // ---------------------------------------------------------------- stitching cracks
 
 // Snaps open-boundary vertices that lie within eps of each other (cracks between surface
-// patches that were meant to meet). Marks the faces that moved. Returns the vertices moved.
+// patches that were meant to meet), unless the surface around them is finer than the gap (the
+// tip of a cone or a sphere's pole, where real neighbours are that close). Marks the faces that
+// moved. Returns the vertices moved.
 uint32_t stitch(Work& w, float eps) {
     const size_t nf = w.faceCount();
     std::vector<uint8_t> isB(w.P.size(), 0);
@@ -594,6 +597,19 @@ uint32_t stitch(Work& w, float eps) {
     }
     if (bv.size() < 2 || !(eps > 0)) return 0;
     std::sort(bv.begin(), bv.end());
+    // The shortest edge at each boundary vertex: a gap only counts as a crack when it is much
+    // smaller than the edges around it.
+    std::vector<float> shortest(w.P.size(), std::numeric_limits<float>::max());
+    for (size_t f = 0; f < nf; ++f) {
+        if (!w.alive(f)) continue;
+        for (int k = 0; k < 3; ++k) {
+            const uint32_t a = w.T[3 * f + k], b = w.T[3 * f + (k + 1) % 3];
+            if (!isB[a] && !isB[b]) continue;
+            const float l2 = length2(w.P[a] - w.P[b]);
+            if (isB[a]) shortest[a] = std::min(shortest[a], l2);
+            if (isB[b]) shortest[b] = std::min(shortest[b], l2);
+        }
+    }
     Box3 box;
     for (uint32_t v : bv) box.expand(w.P[v]);
     const double inv = 1.0 / eps;
@@ -619,7 +635,9 @@ uint32_t stitch(Work& w, float eps) {
                         const uint32_t u = it->second;
                         if (u <= v) continue;
                         const Vec3& q = w.P[u];
-                        if (length2(q - p) > eps2) continue;
+                        const float d2 = length2(q - p);
+                        if (d2 > eps2) continue;
+                        if (d2 > kCrackShare * kCrackShare * std::min(shortest[u], shortest[v])) continue;
                         if (q.x == p.x && q.y == p.y && q.z == p.z) continue;  // split on purpose
                         if (sharesFace(w, u, v)) continue;                       // would collapse an edge
                         uf.unite(u, v);

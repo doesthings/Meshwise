@@ -671,6 +671,49 @@ FSV_TEST("repair: an unwelded triangle soup is stitched into a closed box") {
     checkIdempotent(r);
 }
 
+FSV_TEST("repair: holes at a fine pole are filled, not snapped shut") {
+    // Near the pole of a finely split sphere neighbouring vertices are closer than the crack
+    // tolerance; snapping them together would wreck the surface. Every third face around both
+    // poles is missing (holes meeting at the pole, which is split and the holes joined).
+    auto s = sphere({0, 0, 0}, 10, 200, 600);
+    std::vector<float> t;
+    for (size_t i = 0; i < s.size() / 9; ++i) {
+        const bool atPole = i < 600 || i >= s.size() / 9 - 600;  // the fans around both poles
+        if (atPole && i % 3 == 0) continue;
+        t.insert(t.end(), s.begin() + i * 9, s.begin() + i * 9 + 9);
+    }
+    auto m = stl(t);
+    RepairResult r = repair(*m, kRepairAll);
+    const Model& o = out(r, *m);
+    CHECK(r.watertight);
+    CHECK(clean(o));
+    CHECK(foundOf(r, RepairKind::Holes) + foundOf(r, RepairKind::LargeHoles) > 0);
+    CHECK(fixedOf(r, RepairKind::Holes) == foundOf(r, RepairKind::Holes));
+    CHECK(fixedOf(r, RepairKind::LargeHoles) == foundOf(r, RepairKind::LargeHoles));
+    auto full = stl(s);
+    CHECK(std::fabs(o.totalVolume() - full->totalVolume()) < 1e-3 * full->totalVolume());
+    checkIdempotent(r, kRepairAll);
+}
+
+FSV_TEST("repair: rim vertices closer than the crack tolerance are not snapped together") {
+    // A thin cylinder with 2000 segments: its rim vertices are closer to each other than the
+    // crack tolerance. Two missing side faces three segments apart must be filled as they are,
+    // not closed by pulling the rim vertices between them together.
+    auto c = cylinder(0.5f, 50.f, 2000);
+    const size_t n = c.size() / 9;
+    auto m = stl(dropTris(c, {4 * 100, 4 * 103}));
+    RepairResult r = repair(*m);
+    const Model& o = out(r, *m);
+    CHECK(r.watertight);
+    CHECK(clean(o));
+    CHECK(fixedOf(r, RepairKind::Holes) == 2);
+    CHECK(o.triangleCount() == n);
+    CHECK(r.changedTriangles.size() == 2);
+    auto full = stl(c);
+    CHECK_NEAR(o.totalVolume(), full->totalVolume(), 1e-6 * full->totalVolume());
+    checkIdempotent(r);
+}
+
 FSV_TEST("repair: places are capped per kind, biggest first") {
     // 60 one-triangle holes and one square hole (two triangles) on a finely split box.
     auto box = gridBox({0, 0, 0}, {10, 10, 10}, 20);
