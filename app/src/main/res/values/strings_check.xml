@@ -9,7 +9,6 @@
     <string name="check_cancel">Stop the check</string>
     <string name="check_failed">The check didn\'t finish: %1$s</string>
     <string name="check_stale">The model or the settings changed since this check.</string>
-    <string name="check_updating">Updating for the new settings…</string>
 
     <!-- Verdict (pinned above the list) -->
     <string name="check_verdict_critical">Won\'t print as it is</string>
@@ -28,7 +27,6 @@
         <item quantity="other">%d tips</item>
     </plurals>
     <string name="check_count_none">No problems found</string>
-    <string name="check_announce">Check finished: %1$s, %2$s</string>
 
     <!-- Severity words (never colour alone) -->
     <string name="check_severity_critical">Critical</string>
@@ -36,7 +34,6 @@
     <string name="check_severity_tip">Tip</string>
 
     <!-- Input chips -->
-    <string name="check_inputs">Checked for</string>
     <string name="check_no_printer">No printer</string>
     <string name="check_printer_custom">Custom %1$s</string>
     <string name="check_nozzle_chip">%1$s nozzle</string>
@@ -62,13 +59,10 @@
     <string name="check_passed">Passed</string>
     <string name="check_pass_build">Fits the bed</string>
     <string name="check_pass_layers">Layer height suits the nozzle</string>
-    <string name="check_pass_walls">No thin walls</string>
-    <string name="check_pass_details">No tiny details</string>
+    <string name="check_pass_walls">No thin walls or tiny details</string>
     <string name="check_pass_holes">No tiny holes</string>
-    <string name="check_pass_plates">No paper-thin areas</string>
     <string name="check_pass_islands">No floating parts</string>
-    <string name="check_pass_overhangs">No steep overhangs</string>
-    <string name="check_pass_bridges">No long bridges</string>
+    <string name="check_pass_overhangs">No steep overhangs or long bridges</string>
     <string name="check_pass_stability">Stable base</string>
     <string name="check_pass_warping">Low warping risk</string>
     <string name="check_pass_mesh">Closed mesh</string>
@@ -82,7 +76,6 @@
     <string name="check_issue_cd">%1$s: %2$s. %3$s.</string>
     <string name="check_show_on_model">Show on the model</string>
     <string name="check_selected">Shown on the model</string>
-    <string name="check_marker_cd">Issue %1$d</string>
     <string name="check_why">Why: %1$s</string>
     <string name="check_fix">Fix: %1$s</string>
     <string name="check_where_height">At %1$s height</string>

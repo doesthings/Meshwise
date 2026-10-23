@@ -106,6 +106,7 @@ import kotlin.math.floor
 @Composable
 internal fun CheckSummary(vm: ViewerViewModel) {
     val st by vm.check.state.collectAsStateWithLifecycle()
+    val progress by vm.check.progress.collectAsStateWithLifecycle()
     val r = st.report
     if (r == null && !st.running) return
     val scheme = MaterialTheme.colorScheme
@@ -142,7 +143,7 @@ internal fun CheckSummary(vm: ViewerViewModel) {
                 }
             } else {
                 Text(
-                    stringResource(R.string.check_progress, (st.progress * 100).toInt()), style = MaterialTheme.typography.bodyLarge,
+                    stringResource(R.string.check_progress, (progress * 100).toInt()), style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(vertical = 4.dp),
                 )
             }
@@ -151,7 +152,7 @@ internal fun CheckSummary(vm: ViewerViewModel) {
                 RoundIconButton(Icons.Rounded.Close, stringResource(R.string.check_cancel)) { vm.check.cancel() }
             }
         }
-        if (st.running) LinearProgressIndicator({ st.progress }, Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)))
+        if (st.running) LinearProgressIndicator({ progress }, Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)))
     }
 }
 

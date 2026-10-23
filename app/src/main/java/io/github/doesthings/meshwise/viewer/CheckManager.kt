@@ -62,7 +62,6 @@ sealed interface CheckAction {
 
 data class CheckUi(
     val running: Boolean = false,
-    val progress: Float = 0f,
     val report: CheckReport? = null,
     val inputs: CheckInputs? = null,    // what [report] is for
     /** The report matches the shown geometry and the current settings. */
@@ -85,6 +84,11 @@ data class CheckUi(
 internal class CheckManager(private val vm: ViewerViewModel) : ModelFeature {
     private val _state = MutableStateFlow(CheckUi())
     val state: StateFlow<CheckUi> = _state.asStateFlow()
+
+    // Kept apart from [state] so the issue list doesn't recompose with every percent.
+    private val _progress = MutableStateFlow(0f)
+    /** How far the running check is (0–1). */
+    val progress: StateFlow<Float> = _progress.asStateFlow()
 
     private var job: Job? = null
     @Volatile private var token = 0          // the newest run; only it may publish
@@ -144,7 +148,8 @@ internal class CheckManager(private val vm: ViewerViewModel) : ModelFeature {
         job?.cancel()
         val my = nextToken()
         runningKey = key
-        _state.update { it.copy(running = true, progress = 0f, failed = null) }
+        _progress.value = 0f
+        _state.update { it.copy(running = true, failed = null) }
         job = vm.viewModelScope.launch(Dispatchers.Default) {
             if (delayMs > 0) delay(delayMs)  // settle while the user is still changing things
             val self = coroutineContext[Job]
@@ -154,7 +159,7 @@ internal class CheckManager(private val vm: ViewerViewModel) : ModelFeature {
                     val pct = (f * 100).toInt()
                     if (pct != shown && token == my) {
                         shown = pct
-                        _state.update { it.copy(progress = f) }
+                        _progress.value = f
                     }
                     self?.isActive != false
                 })
@@ -190,7 +195,7 @@ internal class CheckManager(private val vm: ViewerViewModel) : ModelFeature {
         job = null
         runningKey = null
         nextToken()  // a run that can't stop in time won't publish
-        _state.update { it.copy(running = false, progress = 0f) }
+        _state.update { it.copy(running = false) }
     }
 
     private fun publish(r: CheckReport, key: Key, tok: Int) {
@@ -199,7 +204,7 @@ internal class CheckManager(private val vm: ViewerViewModel) : ModelFeature {
         shownToken = tok
         shownKey = key
         _state.update {
-            it.copy(running = false, progress = 0f, report = withMesh(r, vm._meshCheck.value), inputs = key.inputs, current = true,
+            it.copy(running = false, report = withMesh(r, vm._meshCheck.value), inputs = key.inputs, current = true,
                 onModel = true, selected = -1, highlighted = false, failed = null)
         }
         if (vm.ownsView(this)) vm.engine.clearHighlight()
