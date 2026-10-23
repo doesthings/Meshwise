@@ -4,7 +4,6 @@
     <string name="compare_tab">Compare</string>
     <string name="compare_title">Compare two versions</string>
     <string name="compare_help">Open another version of this model — an older export, a remix or a reprint — to line them up and see what changed.</string>
-    <string name="compare_formats">STL, 3MF, OBJ, PLY, OFF, STEP, IGES and ZIP files</string>
     <string name="compare_open">Open other version</string>
     <string name="compare_open_another">Open another</string>
     <string name="compare_wait_for_model">Wait for the model to finish loading, then open the other version.</string>
@@ -31,8 +30,8 @@
     <string name="compare_max">Max difference +%1$s / −%2$s</string>
     <string name="compare_within">%1$s %% within ±%2$s</string>
     <string name="compare_vs">vs %1$s</string>
-    <string name="compare_same_a11y">Comparison finished: no differences above plus or minus %1$s with %2$s.</string>
-    <string name="compare_max_a11y">Comparison finished: up to %1$s of material added here and up to %2$s missing compared with %3$s. %4$s percent of the surface is within plus or minus %5$s.</string>
+    <string name="compare_same_a11y">Comparison with %2$s finished: no differences above plus or minus %1$s.</string>
+    <string name="compare_max_a11y">Comparison with %3$s finished: up to %1$s of material added here and up to %2$s missing. %4$s percent of the surface is within plus or minus %5$s.</string>
     <string name="compare_stale">The model changed since this comparison.</string>
     <string name="compare_again">Compare again</string>
 
@@ -86,6 +85,7 @@
     <string name="compare_hole_resized">Hole Ø%1$s → Ø%2$s (%3$s)</string>
     <string name="compare_hole_moved">Hole moved %1$s</string>
     <string name="compare_hole_depth">Hole depth %1$s → %2$s</string>
+    <string name="compare_hole_label">Ø%1$s → Ø%2$s</string>
     <string name="compare_hole_new">New hole Ø%1$s</string>
     <string name="compare_hole_removed">Hole removed Ø%1$s</string>
     <string name="compare_hole_changed_word">Changed</string>
@@ -116,5 +116,7 @@
     <string name="compare_row_triangles">Triangles</string>
     <string name="compare_row_a11y">%1$s: this %2$s, other %3$s, change %4$s</string>
     <string name="compare_size_note">Sizes are measured after lining up.</string>
-    <string name="compare_not_watertight">A model is not watertight, so its volume is approximate.</string>
+    <string name="compare_not_watertight_this">This model is not watertight, so its volume is approximate.</string>
+    <string name="compare_not_watertight_other">The other version is not watertight, so its volume is approximate.</string>
+    <string name="compare_not_watertight_both">Neither model is watertight, so the volumes are approximate.</string>
 </resources>

@@ -60,7 +60,8 @@ internal fun CompareOverlay(vm: ViewerViewModel) {
             val here = h.here
             val other = h.other
             when {
-                here != null && other != null -> "Ø" + Fmt.length(other.diameter.toDouble(), units) + " → Ø" + Fmt.length(here.diameter.toDouble(), units)
+                here != null && other != null ->
+                    res.getString(R.string.compare_hole_label, Fmt.length(other.diameter.toDouble(), units), Fmt.length(here.diameter.toDouble(), units))
                 here != null -> res.getString(R.string.compare_hole_new, Fmt.length(here.diameter.toDouble(), units))
                 other != null -> res.getString(R.string.compare_hole_removed, Fmt.length(other.diameter.toDouble(), units))
                 else -> null
@@ -72,6 +73,7 @@ internal fun CompareOverlay(vm: ViewerViewModel) {
 
     Canvas(Modifier.fillMaxSize()) {
         if (camera.width < 2f) return@Canvas
+        var label: (() -> Unit)? = null  // the selected item's label, drawn over every marker
         // Holes: the rims of this model's hole (solid) and the other's (dashed), coloured by kind.
         holes.take(MAX_MARKERS).forEach { (i, h) ->
             val selected = st.selected == CompareSelection.Hole(i)
@@ -83,7 +85,9 @@ internal fun CompareOverlay(vm: ViewerViewModel) {
             val width = (if (selected) 3.5f else 2.2f).dp.toPx()
             h.here?.let { drawHole(camera, it, color, width, null) }
             h.other?.let { drawHole(camera, it, if (h.here == null) color else color.copy(alpha = 0.8f), width, PathEffect.dashPathEffect(floatArrayOf(12f, 9f))) }
-            if (selected && selectedLabel != null) camera.project(h.at.center)?.let { labelBox(measurer, selectedLabel, it + Offset(0f, -34.dp.toPx()), color) }
+            if (selected && selectedLabel != null) camera.project(h.at.center)?.let { o ->
+                label = { labelBox(measurer, selectedLabel, o + Offset(0f, -34.dp.toPx()), color) }
+            }
         }
         // Changes: numbered discs, red for added and blue for missing material; faded when the
         // surface faces away (overlays have no depth test).
@@ -100,8 +104,9 @@ internal fun CompareOverlay(vm: ViewerViewModel) {
             drawCircle(base.copy(alpha = alpha), r, o)
             val text = measurer.measure("${i + 1}", numberStyle.copy(color = Color.White.copy(alpha = alpha)))
             drawText(text, topLeft = o - Offset(text.size.width / 2f, text.size.height / 2f))
-            if (selected && selectedLabel != null) labelBox(measurer, selectedLabel, o + Offset(0f, -r - 22.dp.toPx()), base)
+            if (selected && selectedLabel != null) label = { labelBox(measurer, selectedLabel, o + Offset(0f, -r - 22.dp.toPx()), base) }
         }
+        label?.invoke()
     }
 }
 

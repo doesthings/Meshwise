@@ -666,16 +666,17 @@ struct RegionAcc {
     double nx = 0, ny = 0, nz = 0;
 };
 
-// Connected patches of one model's surface (vertex-connected triangles with a vertex beyond the
-// tolerance, split by sign). Values are in A's units; `areaScale` turns this model's areas into
-// A's units. `faceRegion` (optional) receives each triangle's patch (its `id`, kNone for none).
+// Connected patches of one model's surface (triangles sharing a corner, with a vertex beyond the
+// tolerance, split by sign). `dev` and `dir` are per render vertex; values are in A's units and
+// `areaScale` turns this model's areas into A's units. `faceRegion` (optional) receives each
+// triangle's patch (its `id`, kNone for none).
 std::vector<CompareRegion> regionsOn(const Model& m, const std::vector<float>& dev, const std::vector<uint32_t>& dir, float tol,
                                      double areaScale, std::vector<uint32_t>* faceRegion = nullptr) {
     std::vector<CompareRegion> out;
     const size_t nf = m.triangleCount();
-    const size_t np = dev.size();
+    const size_t np = m.positionCount;
     if (faceRegion) faceRegion->assign(nf, kNone);
-    if (nf == 0 || np == 0 || dir.size() != np) return out;
+    if (nf == 0 || np == 0 || dev.size() != m.vertexCount() || dir.size() != dev.size()) return out;
     const uint32_t* I = m.indices.data();
     const uint32_t* PID = m.posIds.data();
     // Sign of each triangle: that of its vertex furthest off; 0 when all are within tolerance.
@@ -684,7 +685,7 @@ std::vector<CompareRegion> regionsOn(const Model& m, const std::vector<float>& d
         for (size_t f = b; f < e; ++f) {
             float best = 0;
             for (int k = 0; k < 3; ++k) {
-                const float d = dev[PID[I[3 * f + k]]];
+                const float d = dev[I[3 * f + k]];
                 if (std::fabs(d) > std::fabs(best)) best = d;
             }
             sign[f] = std::fabs(best) > tol ? (best > 0 ? 1 : -1) : 0;
@@ -727,12 +728,12 @@ std::vector<CompareRegion> regionsOn(const Model& m, const std::vector<float>& d
         int count = 0;
         double depth = 0, facing = 0;
         for (int k = 0; k < 3; ++k) {
-            const uint32_t p = PID[I[3 * f + k]];
-            const float d = dev[p];
+            const uint32_t v = I[3 * f + k];
+            const float d = dev[v];
             if ((d > 0 ? 1 : -1) != sign[f] || std::fabs(d) <= tol) continue;
             ++count;
             depth += std::fabs(d);
-            facing += std::fabs(dot(n, unpackDir(dir[p])));
+            facing += std::fabs(dot(n, unpackDir(dir[v])));
             R.r.maxAbs = std::max(R.r.maxAbs, std::fabs(d));
         }
         if (count > 0) {
@@ -854,6 +855,59 @@ std::vector<HoleMatch> matchHoles(const std::vector<HoleFeature>& ha, const std:
     return out;
 }
 
+// ---------------------------------------------------------------- measuring
+
+struct Probe {
+    float d = 0;       // signed distance, A's units
+    uint32_t dir = 0;  // packed direction to the other surface
+    bool ok = false;
+};
+
+// Signed distances of one model's render vertices to the other model. Each vertex is measured
+// where it sits and halfway into its largest face and keeps the larger of the two: on coarse
+// meshes (CAD exports with long thin triangles) a corner shared with an unchanged neighbour
+// would otherwise read 0 and hide that its face moved. Both points are on the surface, so a
+// perfect match still reads 0 everywhere.
+template <typename P>
+void measureSurface(const Model& x, const CompareMesh& mx, P&& probe, Progress progress, std::vector<float>& dev, std::vector<uint32_t>& dir) {
+    const size_t np = x.positionCount, nv = x.vertexCount();
+    std::vector<float> d0(np, 0.f);
+    std::vector<uint32_t> dir0(np, 0u);
+    parallelChunks(np, 2048, progress.sub(0.f, 0.45f), [&](size_t b0, size_t e0) {
+        uint32_t hint = kNone;
+        for (size_t pid = b0; pid < e0; ++pid) {
+            const uint32_t v = mx.positionVertex[pid];
+            if (v == kNone) continue;
+            const Probe r = probe(x.vertex(v), hint);
+            d0[pid] = r.d;
+            dir0[pid] = r.dir;
+        }
+    });
+    dev.assign(nv, 0.f);
+    dir.assign(nv, 0u);
+    const uint32_t* I = x.indices.data();
+    const uint32_t* PID = x.posIds.data();
+    parallelChunks(nv, 2048, progress.sub(0.45f, 1.f), [&](size_t b0, size_t e0) {
+        uint32_t hint = kNone;
+        for (size_t v = b0; v < e0; ++v) {
+            float d = d0[PID[v]];
+            uint32_t g = dir0[PID[v]];
+            const uint32_t f = mx.vertexFace[v];
+            if (f != kNone) {
+                const Vec3 p = x.vertex((uint32_t)v);
+                const Vec3 c = (x.vertex(I[3 * f]) + x.vertex(I[3 * f + 1]) + x.vertex(I[3 * f + 2])) / 3.f;
+                const Probe r = probe(p + (c - p) * 0.5f, hint);
+                if (r.ok && std::fabs(r.d) > std::fabs(d)) {
+                    d = r.d;
+                    g = r.dir;
+                }
+            }
+            dev[v] = d;
+            dir[v] = g;
+        }
+    });
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------- preparation
@@ -895,13 +949,17 @@ std::shared_ptr<CompareMesh> prepareCompareMesh(const Model& m, std::shared_ptr<
         }
     });
     cm->vertexNormal.assign(np, Vec3(0, 0, 0));
-    cm->positionArea.assign(np, 0.f);
+    cm->vertexFace.assign(m.vertexCount(), kNone);
+    cm->vertexArea.assign(m.vertexCount(), 0.f);
     for (size_t f = 0; f < nf; ++f) {
-        const float third = cm->faceArea[f] / 3.f;
+        const float area = cm->faceArea[f];
+        if (!(area > 0.f)) continue;
         for (int k = 0; k < 3; ++k) {
-            const uint32_t p = PID[I[3 * f + k]];
-            cm->vertexNormal[p] += cm->faceNormal[f] * corner[3 * f + k];
-            cm->positionArea[p] += third;
+            const uint32_t v = I[3 * f + k];
+            cm->vertexNormal[PID[v]] += cm->faceNormal[f] * corner[3 * f + k];
+            cm->vertexArea[v] += area / 3.f;
+            uint32_t& vf = cm->vertexFace[v];
+            if (vf == kNone || area > cm->faceArea[vf]) vf = (uint32_t)f;
         }
     }
     corner = std::vector<float>();
@@ -1027,8 +1085,8 @@ double fractionWithin(const CompareResult& r, float tol) {
 
 std::vector<CompareRegion> compareRegions(const CompareResult& r, const Model& a, const Model& b, float tol, uint32_t* total) {
     tol = std::max(tol, 1e-4f);
-    std::vector<CompareRegion> ra = regionsOn(a, r.positionDevA, r.positionDirA, tol, 1.0);
-    std::vector<CompareRegion> rb = regionsOn(b, r.positionDevB, r.positionDirB, tol, (double)r.scaleB * r.scaleB);
+    std::vector<CompareRegion> ra = regionsOn(a, r.vertexDevA, r.vertexDirA, tol, 1.0);
+    std::vector<CompareRegion> rb = regionsOn(b, r.vertexDevB, r.vertexDirB, tol, (double)r.scaleB * r.scaleB);
     const Xf xf = xfOf(r);
     std::vector<CompareRegion> out = ra;
     for (CompareRegion& g : rb) {
@@ -1065,8 +1123,8 @@ std::vector<uint32_t> compareRegionTriangles(const CompareResult& r, const Model
     const CompareRegion& g = regions[index];
     if (onOther) *onOther = g.onOther;
     std::vector<uint32_t> faceRegion;
-    if (g.onOther) regionsOn(b, r.positionDevB, r.positionDirB, tol, (double)r.scaleB * r.scaleB, &faceRegion);
-    else regionsOn(a, r.positionDevA, r.positionDirA, tol, 1.0, &faceRegion);
+    if (g.onOther) regionsOn(b, r.vertexDevB, r.vertexDirB, tol, (double)r.scaleB * r.scaleB, &faceRegion);
+    else regionsOn(a, r.vertexDevA, r.vertexDirA, tol, 1.0, &faceRegion);
     tris.reserve(g.triangles);
     for (size_t f = 0; f < faceRegion.size(); ++f)
         if (faceRegion[f] == g.id) tris.push_back((uint32_t)f);
@@ -1121,60 +1179,46 @@ CompareResult compareModels(const Model& a, const CompareMesh& ma, const Model& 
     }
     r.msAlign = msSince(start);
 
-    // ---- signed distances per welded position, both ways
+    // ---- signed distances per render vertex, both ways
     const auto measureStart = Clock::now();
-    const size_t npA = a.positionCount, npB = b.positionCount;
-    r.positionDevA.assign(npA, 0.f);
-    r.positionDirA.assign(npA, 0u);
-    r.positionDevB.assign(npB, 0.f);
-    r.positionDirB.assign(npB, 0u);
-    parallelChunks(npA, 2048, progress.sub(0.45f, 0.7f), [&](size_t b0, size_t e0) {
-        uint32_t hint = kNone;
-        for (size_t pid = b0; pid < e0; ++pid) {
-            const uint32_t v = ma.positionVertex[pid];
-            if (v == kNone) continue;
-            const Vec3 p = a.vertex(v);
-            const Vec3 pb = xf.inverseApply(p);
-            const ClosestPoint c = mb.bvh->closestPoint(b, pb, kInf, hint);
-            if (!c.valid()) continue;
-            hint = c.triangle;
-            const Vec3 n = pseudoNormal(b, mb, c);
-            const float sign = dot(pb - c.point, n) >= 0.f ? 1.f : -1.f;
-            const Vec3 back = p - xf.apply(c.point);
-            const float l = length(back);
-            r.positionDevA[pid] = sign * c.distance * (float)xf.s;
-            r.positionDirA[pid] = packDir(l > 1e-12f ? back / l : xf.normal(n) * sign);
-        }
-    });
-    parallelChunks(npB, 2048, progress.sub(0.7f, 0.92f), [&](size_t b0, size_t e0) {
-        uint32_t hint = kNone;
-        for (size_t pid = b0; pid < e0; ++pid) {
-            const uint32_t v = mb.positionVertex[pid];
-            if (v == kNone) continue;
-            const Vec3 p = xf.apply(b.vertex(v));
-            const ClosestPoint c = ma.bvh->closestPoint(a, p, kInf, hint);
-            if (!c.valid()) continue;
-            hint = c.triangle;
-            const Vec3 n = pseudoNormal(a, ma, c);
-            const float sign = dot(p - c.point, n) >= 0.f ? 1.f : -1.f;
-            const Vec3 back = p - c.point;
-            const float l = length(back);
-            r.positionDevB[pid] = sign * c.distance;
-            // Directions in B's own frame (its regions are worked out there).
-            r.positionDirB[pid] = packDir(normalize(xf.inverseApply(p + (l > 1e-12f ? back / l : n * sign)) - xf.inverseApply(p)));
-        }
-    });
-    r.deviationA.resize(a.vertexCount());
-    r.deviationB.resize(b.vertexCount());
-    for (size_t v = 0; v < a.vertexCount(); ++v) r.deviationA[v] = r.positionDevA[a.posIds[v]];
-    for (size_t v = 0; v < b.vertexCount(); ++v) r.deviationB[v] = -r.positionDevB[b.posIds[v]];
+    // A's points are pulled back into B's frame; distances in A's units, directions in A's frame.
+    auto probeA = [&](const Vec3& p, uint32_t& hint) -> Probe {
+        const Vec3 pb = xf.inverseApply(p);
+        const ClosestPoint c = mb.bvh->closestPoint(b, pb, kInf, hint);
+        if (!c.valid()) return {};
+        hint = c.triangle;
+        const Vec3 n = pseudoNormal(b, mb, c);
+        const float sign = dot(pb - c.point, n) >= 0.f ? 1.f : -1.f;
+        const Vec3 back = p - xf.apply(c.point);
+        const float l = length(back);
+        return {sign * c.distance * (float)xf.s, packDir(l > 1e-12f ? back / l : xf.normal(n) * sign), true};
+    };
+    // B's points are placed in A's frame; directions go back to B's own frame (its regions are
+    // worked out there).
+    auto probeB = [&](const Vec3& own, uint32_t& hint) -> Probe {
+        const Vec3 p = xf.apply(own);
+        const ClosestPoint c = ma.bvh->closestPoint(a, p, kInf, hint);
+        if (!c.valid()) return {};
+        hint = c.triangle;
+        const Vec3 n = pseudoNormal(a, ma, c);
+        const float sign = dot(p - c.point, n) >= 0.f ? 1.f : -1.f;
+        const Vec3 back = p - c.point;
+        const float l = length(back);
+        return {sign * c.distance, packDir(normalize(xf.inverseApply(p + (l > 1e-12f ? back / l : n * sign)) - own)), true};
+    };
+    measureSurface(a, ma, probeA, progress.sub(0.45f, 0.7f), r.vertexDevA, r.vertexDirA);
+    measureSurface(b, mb, probeB, progress.sub(0.7f, 0.92f), r.vertexDevB, r.vertexDirB);
+    r.deviationA = r.vertexDevA;
+    r.deviationB.resize(r.vertexDevB.size());
+    for (size_t v = 0; v < r.vertexDevB.size(); ++v) r.deviationB[v] = -r.vertexDevB[v];
 
     // ---- statistics, area-weighted over both surfaces
     {
+        const size_t nvA = a.vertexCount(), nvB = b.vertexCount();
         const double areaB = (double)sB * sB;
         double wsum = 0, abssum = 0, sqsum = 0, maxAbs = 0;
-        for (size_t p = 0; p < npA; ++p) {
-            const double w = ma.positionArea[p], d = r.positionDevA[p];
+        for (size_t p = 0; p < nvA; ++p) {
+            const double w = ma.vertexArea[p], d = r.vertexDevA[p];
             if (!(w > 0)) continue;
             r.maxAdded = std::max(r.maxAdded, (float)d);
             r.maxMissing = std::max(r.maxMissing, (float)-d);
@@ -1183,8 +1227,8 @@ CompareResult compareModels(const Model& a, const CompareMesh& ma, const Model& 
             sqsum += w * d * d;
             maxAbs = std::max(maxAbs, std::fabs(d));
         }
-        for (size_t p = 0; p < npB; ++p) {
-            const double w = mb.positionArea[p] * areaB, d = r.positionDevB[p];
+        for (size_t p = 0; p < nvB; ++p) {
+            const double w = mb.vertexArea[p] * areaB, d = r.vertexDevB[p];
             if (!(w > 0)) continue;
             r.maxAdded = std::max(r.maxAdded, (float)-d);
             r.maxMissing = std::max(r.maxMissing, (float)d);
@@ -1211,10 +1255,10 @@ CompareResult compareModels(const Model& a, const CompareMesh& ma, const Model& 
             const int k = std::clamp((int)((std::log(ad) - l0) * scale), 0, kHistogramBins - 1);
             r.histogram[(size_t)k] += w;
         };
-        for (size_t p = 0; p < npA; ++p)
-            if (ma.positionArea[p] > 0) add(r.positionDevA[p], ma.positionArea[p]);
-        for (size_t p = 0; p < npB; ++p)
-            if (mb.positionArea[p] > 0) add(r.positionDevB[p], mb.positionArea[p] * areaB);
+        for (size_t p = 0; p < nvA; ++p)
+            if (ma.vertexArea[p] > 0) add(r.vertexDevA[p], ma.vertexArea[p]);
+        for (size_t p = 0; p < nvB; ++p)
+            if (mb.vertexArea[p] > 0) add(r.vertexDevB[p], mb.vertexArea[p] * areaB);
         if (wsum > 0) {
             r.histUnder /= wsum;
             for (double& h : r.histogram) h /= wsum;
@@ -1258,7 +1302,7 @@ CompareResult compareModels(const Model& a, const CompareMesh& ma, const Model& 
     {
         const unsigned threads = workerCount();
         std::vector<Box3> boxes(threads);
-        parallelFor(npB, 50000, [&](size_t b0, size_t e0, unsigned tid) {
+        parallelFor(b.positionCount, 50000, [&](size_t b0, size_t e0, unsigned tid) {
             for (size_t p = b0; p < e0; ++p)
                 if (mb.positionVertex[p] != kNone) boxes[tid].expand(xf.apply(b.vertex(mb.positionVertex[p])));
         });

@@ -36,7 +36,8 @@ struct CompareMesh {
     std::vector<float> faceArea;
     std::vector<Vec3> vertexNormal;      // per welded position: angle-weighted pseudonormal
     std::vector<uint32_t> positionVertex;  // welded position -> a render vertex (UINT32_MAX: unused)
-    std::vector<float> positionArea;     // a third of the area around each welded position
+    std::vector<uint32_t> vertexFace;    // render vertex -> its largest face (UINT32_MAX: none)
+    std::vector<float> vertexArea;       // a third of the area of each render vertex's faces
     std::vector<HoleFeature> holes;
     // Mass properties for the coarse alignment, of the surface and (when closed) of the solid;
     // both are exact integrals, so they don't depend on how finely the mesh is tessellated.
@@ -96,10 +97,13 @@ struct CompareResult {
     // Per render vertex, for the Deviation shading: A's signed distance to B (the heat map), and
     // B's to A with the sign turned, so both read from A's side (+ material A has and B lacks).
     std::vector<float> deviationA, deviationB;
-    // The same per welded position, with the direction to the other surface packed as 3 int8;
-    // regions are regrouped from these when the tolerance changes.
-    std::vector<float> positionDevA, positionDevB;
-    std::vector<uint32_t> positionDirA, positionDirB;
+    // Per render vertex of each model, signed from its own side, with the direction to the other
+    // surface packed as 3 int8 (in the model's own frame); statistics come from these, and the
+    // regions are regrouped from them when the tolerance changes. A vertex reads the larger of
+    // the distance where it sits and halfway into its largest face, so on coarse meshes a face
+    // that moved shows even where its corners touch an unchanged neighbour.
+    std::vector<float> vertexDevA, vertexDevB;
+    std::vector<uint32_t> vertexDirA, vertexDirB;
 
     // Over both surfaces, area-weighted (B's in A's units).
     float maxAdded = 0;    // mm, material this model has and the other does not
@@ -131,6 +135,7 @@ constexpr size_t kMaxRegions = 12;
 constexpr int kHistogramBins = 256;
 
 // Compares A with B. Progress: 0-0.45 lining up, 0.45-1 measuring. Throws CancelledError.
+// Multi-threaded; deterministic.
 CompareResult compareModels(const Model& a, const CompareMesh& ma, const Model& b, const CompareMesh& mb,
                             const CompareOptions& o, Progress progress);
 // Convenience: prepares both models first.

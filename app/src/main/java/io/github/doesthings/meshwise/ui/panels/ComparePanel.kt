@@ -145,7 +145,7 @@ private fun EmptyState(enabled: Boolean, onPick: () -> Unit) {
         Text(stringResource(R.string.compare_help), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
         PrimaryAction(stringResource(R.string.compare_open), Icons.Rounded.FolderOpen, enabled, onPick)
         Text(
-            stringResource(if (enabled) R.string.compare_formats else R.string.compare_wait_for_model),
+            stringResource(if (enabled) R.string.open_model_formats else R.string.compare_wait_for_model),
             style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -371,10 +371,13 @@ private fun ResultBody(vm: ViewerViewModel, st: CompareUi, r: CompareSummary, u:
     // Sizes.
     SectionLabel(stringResource(R.string.compare_size))
     SizeTable(r, u)
-    Hint(
-        stringResource(R.string.compare_size_note) +
-            if (!r.closedThis || !r.closedOther) " " + stringResource(R.string.compare_not_watertight) else "",
-    )
+    val watertight = when {
+        !r.closedThis && !r.closedOther -> R.string.compare_not_watertight_both
+        !r.closedThis -> R.string.compare_not_watertight_this
+        !r.closedOther -> R.string.compare_not_watertight_other
+        else -> null
+    }
+    Hint(stringResource(R.string.compare_size_note) + (watertight?.let { " " + stringResource(it) } ?: ""))
 
     FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PillButton(stringResource(R.string.compare_open_another), Modifier.heightIn(min = 48.dp), icon = Icons.Rounded.FolderOpen, onClick = pick)

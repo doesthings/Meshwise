@@ -208,18 +208,29 @@ Vec3 closestOnSegment(const Vec3& p, const Vec3& a, const Vec3& b, float& t) {
 
 Vec3 closestOnTriangle(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c, int& feature) {
     using CP = ClosestPoint;
-    const Vec3 ab = b - a, ac = c - a, ap = p - a;
-    const float d1 = dot(ab, ap), d2 = dot(ac, ap);
-    if (d1 <= 0.f && d2 <= 0.f) { feature = CP::kVertex0; return a; }
-    const Vec3 bp = p - b;
-    const float d3 = dot(ab, bp), d4 = dot(ac, bp);
-    if (d3 >= 0.f && d4 <= d3) { feature = CP::kVertex1; return b; }
-    const Vec3 cp = p - c;
-    const float d5 = dot(ab, cp), d6 = dot(ac, cp);
-    if (d6 >= 0.f && d5 <= d6) { feature = CP::kVertex2; return c; }
-    const float vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
-    const float denom = va + vb + vc;  // |ab x ac|^2
-    if (!(denom > 1e-30f) || !std::isfinite(denom)) {
+    // In double: the region tests subtract products of dot products, which loses most float
+    // digits on long thin triangles (CAD exports are full of them) and puts the closest point
+    // micrometres off the face.
+    struct D3 {
+        double x, y, z;
+    };
+    auto sub = [](const Vec3& u, const Vec3& v) { return D3{(double)u.x - v.x, (double)u.y - v.y, (double)u.z - v.z}; };
+    auto dt = [](const D3& u, const D3& v) { return u.x * v.x + u.y * v.y + u.z * v.z; };
+    auto at = [&a](const D3& u, double s, const D3& v, double t) {
+        return Vec3((float)(a.x + u.x * s + v.x * t), (float)(a.y + u.y * s + v.y * t), (float)(a.z + u.z * s + v.z * t));
+    };
+    const D3 ab = sub(b, a), ac = sub(c, a), ap = sub(p, a);
+    const double d1 = dt(ab, ap), d2 = dt(ac, ap);
+    if (d1 <= 0.0 && d2 <= 0.0) { feature = CP::kVertex0; return a; }
+    const D3 bp = sub(p, b);
+    const double d3 = dt(ab, bp), d4 = dt(ac, bp);
+    if (d3 >= 0.0 && d4 <= d3) { feature = CP::kVertex1; return b; }
+    const D3 cp = sub(p, c);
+    const double d5 = dt(ab, cp), d6 = dt(ac, cp);
+    if (d6 >= 0.0 && d5 <= d6) { feature = CP::kVertex2; return c; }
+    const double vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
+    const double denom = va + vb + vc;  // |ab x ac|^2
+    if (!(denom > 1e-300) || !std::isfinite(denom)) {
         // Degenerate (needle or point): the closest of the three edges.
         float t0, t1, t2;
         Vec3 q0 = closestOnSegment(p, a, b, t0), q1 = closestOnSegment(p, b, c, t1), q2 = closestOnSegment(p, c, a, t2);
@@ -229,24 +240,23 @@ Vec3 closestOnTriangle(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& 
         feature = t2 <= 0.f ? CP::kVertex2 : t2 >= 1.f ? CP::kVertex0 : CP::kEdge20;
         return q2;
     }
-    if (vc <= 0.f && d1 >= 0.f && d3 <= 0.f) {
-        const float l = d1 - d3;
+    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
+        const double l = d1 - d3;
         feature = CP::kEdge01;
-        return a + ab * (l > 0.f ? d1 / l : 0.f);
+        return at(ab, l > 0.0 ? d1 / l : 0.0, ac, 0.0);
     }
-    if (vb <= 0.f && d2 >= 0.f && d6 <= 0.f) {
-        const float l = d2 - d6;
+    if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
+        const double l = d2 - d6;
         feature = CP::kEdge20;
-        return a + ac * (l > 0.f ? d2 / l : 0.f);
+        return at(ab, 0.0, ac, l > 0.0 ? d2 / l : 0.0);
     }
-    if (va <= 0.f && (d4 - d3) >= 0.f && (d5 - d6) >= 0.f) {
-        const float l = (d4 - d3) + (d5 - d6);
+    if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
+        const double l = (d4 - d3) + (d5 - d6), w = l > 0.0 ? (d4 - d3) / l : 0.0;
         feature = CP::kEdge12;
-        return b + (c - b) * (l > 0.f ? (d4 - d3) / l : 0.f);
+        return at(ab, 1.0 - w, ac, w);  // b + (c - b) w
     }
-    const float v = vb / denom, w = vc / denom;
     feature = CP::kFace;
-    return a + ab * v + ac * w;
+    return at(ab, vb / denom, ac, vc / denom);
 }
 
 float PartBVH::boundsDistance2(const Vec3& p) const {

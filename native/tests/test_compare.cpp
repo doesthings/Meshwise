@@ -189,6 +189,16 @@ FSV_TEST("compare: BVH closest point agrees with brute force") {
     ClosestPoint edge = bb.closestPoint(*box, Vec3(5, 12, 12), 1e30f);
     CHECK_NEAR(edge.distance, std::sqrt(8.0), 1e-4);
     CHECK(edge.feature >= ClosestPoint::kEdge01);
+    // A point on a long thin triangle (a CAD hole wall facet) is on it, to well under a micrometre.
+    const Vec3 a(-10.7329f, 13.0038f, 0), b(-10.7329f, 13.0038f, 10), c(-10.7457f, 12.8328f, 10);
+    float worstThin = 0;
+    for (float s : {0.1f, 0.3f, 0.5f, 0.7f})
+        for (float t : {0.05f, 0.2f, 0.4f}) {
+            const Vec3 p = a + (b - a) * s + (c - a) * (t * (1 - s));
+            int f;
+            worstThin = std::max(worstThin, length(closestOnTriangle(p, a, b, c, f) - p));
+        }
+    CHECK(worstThin < 1e-5f);
 }
 
 FSV_TEST("compare: hole scan finds round holes, not bosses or boxes") {
@@ -371,8 +381,12 @@ FSV_TEST("compare: sizes and volumes") {
     CHECK_NEAR(r.volumeB, 8800.0, 1e-2);
     CHECK_NEAR(r.areaB - r.areaA, 160.0, 1e-2);
     CHECK_NEAR(r.boundsB.size().z, 22.0, 1e-4);
+    // The top face is two triangles whose corners touch the other's (unchanged) sides; it still
+    // reads -2 on this model, not 0 from its corners.
+    CHECK_NEAR(*std::min_element(r.deviationA.begin(), r.deviationA.end()), -2.0, 1e-3);
     CHECK(r.regions.size() == 1);
     if (!r.regions.empty()) {
+        CHECK(!r.regions[0].onOther);
         CHECK(r.regions[0].sign == -1);  // this model's top is 2 mm lower
         CHECK_NEAR(r.regions[0].maxAbs, 2.0, 1e-3);
         CHECK_NEAR(r.regions[0].area, 400.0, 5.0);
