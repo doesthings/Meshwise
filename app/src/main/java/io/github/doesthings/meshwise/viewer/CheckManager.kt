@@ -220,7 +220,7 @@ internal class CheckManager(private val vm: ViewerViewModel) : ModelFeature {
         _state.update { it.copy(current = current && it.report != null, onModel = it.report != null && key.sameModel(shownKey)) }
         val st = _state.value
         when {
-            current -> if (st.running) stop()  // back to what is shown
+            current -> if (st.running && !key.sameAs(runningKey)) stop()  // back to what is shown
             st.auto && tabOpen -> start(delayMs)
         }
     }

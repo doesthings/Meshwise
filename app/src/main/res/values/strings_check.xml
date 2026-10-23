@@ -50,6 +50,9 @@
     <string name="check_change_material">Change material</string>
     <string name="check_change_layers">Change layer height</string>
     <string name="check_change_supports">Turn supports on or off</string>
+    <string name="check_change_inputs">Change the printer, nozzle, material or layers</string>
+    <string name="check_expanded">Expanded</string>
+    <string name="check_collapsed">Collapsed</string>
     <string name="check_material_substituted">%1$s isn\'t printed from filament, so the check uses PLA.</string>
     <string name="check_custom_note">Set the custom bed size in the Printer tab.</string>
 

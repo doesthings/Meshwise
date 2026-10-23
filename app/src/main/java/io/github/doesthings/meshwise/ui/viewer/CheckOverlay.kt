@@ -76,7 +76,7 @@ internal fun CheckOverlay(vm: ViewerViewModel) {
         for (i in order) {
             val issue = r.issues[i]
             val at = camera.project(issue.position) ?: continue
-            val away = issue.oriented && issue.normal.dot(forward) > 0.1f
+            val away = i != selected && issue.oriented && issue.normal.dot(forward) > 0.1f
             drawMarker(camera, issue, at, Color(CheckManager.color(issue.severity)), i + 1, i == selected, if (away) 0.4f else 1f, p, measurer)
         }
         if (label != null && selected in markers) {

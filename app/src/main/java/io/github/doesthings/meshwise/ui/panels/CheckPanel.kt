@@ -32,8 +32,11 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -53,9 +56,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -104,8 +109,9 @@ internal fun CheckSummary(vm: ViewerViewModel) {
     val r = st.report
     if (r == null && !st.running) return
     val scheme = MaterialTheme.colorScheme
+    val tint = if (r == null) scheme.primaryContainer.copy(alpha = 0.35f) else Color(verdictOf(r)?.let { CheckManager.color(it) } ?: CheckManager.OK).copy(alpha = 0.16f)
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(scheme.primaryContainer.copy(alpha = 0.35f))
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(tint)
             .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -122,7 +128,7 @@ internal fun CheckSummary(vm: ViewerViewModel) {
                 val counts = countsText(r)
                 Icon(
                     severityIcon(v), null, tint = Color(v?.let { CheckManager.color(it) } ?: CheckManager.OK),
-                    modifier = Modifier.size(28.dp).alpha(if (st.current) 1f else 0.5f),
+                    modifier = Modifier.size(26.dp).alpha(if (st.current) 1f else 0.5f),
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(
@@ -131,7 +137,7 @@ internal fun CheckSummary(vm: ViewerViewModel) {
                         liveRegion = LiveRegionMode.Polite
                     },
                 ) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2)
+                    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 2)
                     Text(counts, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 2)
                 }
             } else {
@@ -161,10 +167,17 @@ internal fun CheckContent(vm: ViewerViewModel) {
     val res = LocalContext.current.resources
     val info = model ?: return
 
-    InputChips(vm, s.printer, Printers.of(s), s.nozzle, DensityPreset.entries.getOrElse(s.density) { DensityPreset.PLA }, s.layerHeight,
-        s.supports != Supports.Off.ordinal)
-
     val r = st.report
+    val material = DensityPreset.entries.getOrElse(s.density) { DensityPreset.PLA }
+    val supports = s.supports != Supports.Off.ordinal
+    // Before the first run the inputs are chips to look over; with a report they fold into one
+    // line above the issues (tap to change them).
+    var editInputs by rememberSaveable { mutableStateOf(false) }
+    if (r != null) {
+        InputsLine(inputsLine(Printers.of(s), s.printer, s.nozzle, material, s.layerHeight, supports, res), editInputs) { editInputs = !editInputs }
+    }
+    if (r == null || editInputs) InputChips(vm, s.printer, Printers.of(s), s.nozzle, material, s.layerHeight, supports)
+
     if (r == null) {
         if (!st.running) {
             Button(onClick = { vm.check.run() }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
@@ -240,7 +253,7 @@ private fun InputChips(vm: ViewerViewModel, printerSetting: String, printer: Pri
     var materialMenu by remember { mutableStateOf(false) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box {
-            InputChip(printerLabel(printer, printerSetting), stringResource(R.string.check_change_printer), printer != null) { printerMenu = true }
+            InputChip(printerLabel(printer, printerSetting), stringResource(R.string.check_change_printer), printerMenu) { printerMenu = true }
             DropdownMenu(expanded = printerMenu, onDismissRequest = { printerMenu = false }) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.printer_none)) }, onClick = { vm.check.setPrinter(""); printerMenu = false })
                 Printers.presets.forEach { p ->
@@ -284,6 +297,27 @@ private fun InputChips(vm: ViewerViewModel, printerSetting: String, printer: Pri
     }
     if (printerSetting == Printers.CUSTOM) {
         Text(stringResource(R.string.check_custom_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** The inputs folded into one line, with the way to change them. */
+@Composable
+private fun InputsLine(text: String, open: Boolean, onToggle: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val label = stringResource(R.string.check_change_inputs)
+    val state = stringResource(if (open) R.string.check_expanded else R.string.check_collapsed)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onToggle)
+            .semantics { stateDescription = state }
+            .padding(start = 4.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Tune, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f))
+        Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = scheme.primary, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -331,7 +365,8 @@ private fun IssueCard(
     val shownState = stringResource(R.string.check_selected)
     val bring = remember { BringIntoViewRequester() }
     // A marker tapped on the model selects its card: scroll it into view.
-    LaunchedEffect(selected) { if (selected) bring.bringIntoView() }
+    val top = with(LocalDensity.current) { 140.dp.toPx() }
+    LaunchedEffect(selected) { if (selected) bring.bringIntoView(Rect(0f, 0f, 1f, top)) }
     Column(
         Modifier.fillMaxWidth().bringIntoViewRequester(bring).clip(RoundedCornerShape(14.dp))
             .background(if (selected) color.copy(alpha = 0.16f) else scheme.onSurface.copy(alpha = 0.05f)).animateContentSize(),
@@ -472,6 +507,20 @@ internal fun inputsSentence(inputs: CheckInputs, res: Resources): String = listO
     res.getString(R.string.check_layers_chip, mm(inputs.layerHeight, 2)),
 ).joinToString(", ")
 
+/** "Bambu Lab A1 · 0.4 mm nozzle · PLA · 0.20 mm layers · Supports off", for the folded inputs line. */
+internal fun inputsLine(p: Printer?, setting: String, nozzle: Float, material: DensityPreset, layer: Float, supports: Boolean, res: Resources): String =
+    listOf(
+        when {
+            p == null -> res.getString(R.string.check_no_printer)
+            setting == Printers.CUSTOM -> res.getString(R.string.check_printer_custom, "${p.x.toInt()}×${p.y.toInt()}×${p.z.toInt()}")
+            else -> p.name
+        },
+        res.getString(R.string.check_nozzle_chip, mm(nozzle, 1)),
+        material.label,
+        res.getString(R.string.check_layers_chip, mm(layer, 2)),
+        res.getString(if (supports) R.string.check_supports_on else R.string.check_supports_off),
+    ).joinToString(" · ")
+
 internal fun actionLabel(a: CheckAction, res: Resources): String = when (a) {
     CheckAction.ScaleToFit -> res.getString(R.string.check_action_scale)
     CheckAction.Turn90 -> res.getString(R.string.check_action_turn)
@@ -510,7 +559,9 @@ internal fun describe(issue: CheckIssue, r: CheckReport, inputs: CheckInputs?, u
 
     // Where it is: the height above the bed (and the part when there are several).
     val partName = model?.parts?.takeIf { it.size > 1 }?.getOrNull(issue.part)?.name?.takeIf { it.isNotBlank() }
-    val whole = issue.kind == CheckKind.BuildVolume || issue.kind == CheckKind.Stability || issue.kind == CheckKind.Warping
+    // Issues about the whole model have no height of their own; a floating part's is in its value.
+    val whole = issue.kind == CheckKind.BuildVolume || issue.kind == CheckKind.Stability || issue.kind == CheckKind.Warping ||
+        issue.kind == CheckKind.Island
     val where = when {
         group -> plural(R.plurals.check_where_places, issue.count)
         issue.located && !whole -> {
