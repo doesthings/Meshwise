@@ -3,11 +3,13 @@ package io.github.doesthings.meshwise.ui.panels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -44,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -226,17 +230,7 @@ private fun ResultBody(vm: ViewerViewModel, ui: RepairUi, r: RepairResult, busy:
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
     }
-    if (r.rebuilt) {
-        val before = stringResource(R.string.repair_before)
-        val after = stringResource(R.string.repair_after)
-        val desc = stringResource(R.string.repair_view_desc)
-        Segmented(
-            listOf(RepairView.Before, RepairView.After), ui.view,
-            label = { if (it == RepairView.Before) before else after },
-            onSelect = vm.repair::setView,
-            modifier = Modifier.semantics { contentDescription = desc },
-        )
-    }
+    if (r.rebuilt) BeforeAfter(ui.view, vm.repair::setView)
     val selectedKind = ui.spots.getOrNull(ui.selected)?.kind
     kinds.forEach { k ->
         val of = ui.spots.count { it.kind == k }
@@ -292,6 +286,47 @@ private fun Headline(icon: ImageVector, tint: Color, title: String, subtitle: St
         }
     }
 }
+
+/**
+ * Before | After. A tap on Before switches to it; holding it shows the model as loaded only
+ * while the finger is down, then goes back (a quick look without losing the place).
+ */
+@Composable
+private fun BeforeAfter(view: RepairView, onSelect: (RepairView) -> Unit) {
+    val before = stringResource(R.string.repair_before)
+    val after = stringResource(R.string.repair_after)
+    val desc = stringResource(R.string.repair_view_desc)
+    val current by rememberUpdatedState(view)
+    val select by rememberUpdatedState(onSelect)
+    Box(Modifier.fillMaxWidth()) {
+        Segmented(
+            listOf(RepairView.Before, RepairView.After), view,
+            label = { if (it == RepairView.Before) before else after },
+            onSelect = onSelect,
+            modifier = Modifier.semantics { contentDescription = desc },
+        )
+        // Over the Before half only; the tabs keep their own accessibility actions.
+        Row(Modifier.matchParentSize()) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .pointerInput(Unit) {
+                        detectTapGestures(onPress = {
+                            val was = current
+                            select(RepairView.Before)
+                            val start = System.currentTimeMillis()
+                            tryAwaitRelease()
+                            if (was != RepairView.Before && System.currentTimeMillis() - start > PEEK_MS) select(was)
+                        })
+                    },
+            )
+            Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+private const val PEEK_MS = 400L
 
 /** A round icon action with a full 48 dp touch target. */
 @Composable
