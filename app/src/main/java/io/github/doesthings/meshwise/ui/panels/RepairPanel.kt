@@ -113,7 +113,8 @@ internal fun RepairContent(vm: ViewerViewModel) {
             else -> ProblemsBody(vm, ui, scan, busy)
         }
         ui.error?.let { RepairError(it) }
-        if (scan != null || result != null) Details(scan, check)
+        // With a repair in place the check's numbers are for the model as loaded: wait for the shown model's.
+        if (scan != null || result != null) Details(if (result == null) scan else null, check)
     }
 }
 
@@ -211,7 +212,7 @@ private fun ResultBody(vm: ViewerViewModel, ui: RepairUi, r: RepairResult, busy:
     val (icon, tint) = if (!none && r.watertight) Icons.Rounded.CheckCircle to RepairOk else Icons.Rounded.Warning to RepairWarning
     val undoLabel = stringResource(R.string.repair_undo_all)
     Headline(icon, tint, title, subtitle = if (none) stringResource(R.string.repair_none_applied_hint) else null) {
-        if (ui.running && ui.toggling == null) {
+        if (ui.running) {
             RoundIconButton(Icons.Rounded.Close, stringResource(R.string.cancel)) { vm.repair.cancel() }
         } else {
             RoundIconButton(Icons.AutoMirrored.Rounded.Undo, undoLabel, enabled = !ui.running && !busy) { vm.repair.undoAll() }
@@ -458,6 +459,14 @@ private fun Details(scan: RepairScan?, check: MeshCheck?) {
     }
     AnimatedVisibility(open) {
         Column {
+            if (check == null && scan == null) {
+                Row(Modifier.heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(stringResource(R.string.analyzing), style = MaterialTheme.typography.bodyMedium)
+                }
+                return@Column
+            }
             val open0 = check?.openEdges ?: scan?.openEdges ?: 0L
             val nm = check?.nonManifoldEdges ?: scan?.nonManifoldEdges ?: 0L
             val flipped = check?.flippedEdges ?: scan?.flippedEdges ?: 0L

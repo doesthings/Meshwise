@@ -8,6 +8,7 @@
 //     --changed file       triangles the repair added or changed, as raw uint32 (for fsv_render --highlight)
 //     --problems file      triangles of the input with a problem, as raw uint32
 //     --crease deg         crease angle for rebuilt normals (default 35); --flat for flat shading
+//     --places             list the places found (kind, centre, size) for markers in screenshots
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -79,16 +80,28 @@ std::string count(uint64_t n) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2 || !std::strcmp(argv[1], "--help") || !std::strcmp(argv[1], "-h")) {
-        std::fprintf(stderr,
-                     "usage: fsv_repair model [--scan] [--all] [--without kinds] [--only kinds] [--out file]\n"
-                     "                  [--changed file] [--problems file] [--crease deg] [--flat]\n"
+    const bool help = argc >= 2 && (!std::strcmp(argv[1], "--help") || !std::strcmp(argv[1], "-h"));
+    if (argc < 2 || help) {
+        std::fprintf(help ? stdout : stderr,
+                     "usage: fsv_repair model [options]\n"
+                     "  --scan             only report what a repair would find\n"
+                     "  --all              also fill large holes (default: every repair except large holes)\n"
+                     "  --without k1,k2    leave these repairs out\n"
+                     "  --only k1,k2       run just these repairs\n"
+                     "  --out file         write the repaired model (.stl, .obj, .3mf or .fsm)\n"
+                     "  --changed file     triangles of the result the repair added or changed, raw uint32\n"
+                     "                     (fsv_render --highlight)\n"
+                     "  --problems file    triangles of the input with a problem, raw uint32\n"
+                     "                     (fsv_render --highlight on the input)\n"
+                     "  --crease deg       crease angle for rebuilt normals (default 35)\n"
+                     "  --flat             flat shading for rebuilt parts\n"
+                     "  --places           list the places found (kind, centre, size, part)\n"
                      "kinds: degenerate, duplicates, nonmanifold, normals, holes, largeholes, shells\n");
-        return 2;
+        return help ? 0 : 2;
     }
     std::string path = argv[1], outPath, changedPath, problemsPath;
     uint32_t mask = kRepairDefault;
-    bool scanOnly = false;
+    bool scanOnly = false, places = false;
     RepairOptions opt;
     for (int i = 2; i < argc; ++i) {
         std::string a = argv[i];
@@ -100,6 +113,7 @@ int main(int argc, char** argv) {
             return argv[++i];
         };
         if (a == "--scan") scanOnly = true;
+        else if (a == "--places") places = true;
         else if (a == "--all") mask = kRepairAll;
         else if (a == "--without") mask &= ~parseKinds(next());
         else if (a == "--only") mask = parseKinds(next());
@@ -150,6 +164,15 @@ int main(int argc, char** argv) {
         }
         std::printf("Wrote %zu problem triangles to %s\n", scan.problemTriangles.size(), problemsPath.c_str());
     }
+    auto listPlaces = [&](const std::vector<RepairSpot>& spots) {
+        if (!places) return;
+        for (const RepairSpot& sp : spots)
+            std::printf("  place %-11s at (%.3f, %.3f, %.3f) size %.3f, %u %s, part %u%s\n", kNames[(int)sp.kind], sp.center.x,
+                        sp.center.y, sp.center.z, sp.radius, sp.count,
+                        sp.kind == RepairKind::Holes || sp.kind == RepairKind::LargeHoles ? "edges" : "faces", sp.part,
+                        sp.fixed ? ", fixed" : "");
+    };
+    listPlaces(scan.spots);
     if (scanOnly) return 0;
 
     auto t3 = Clock::now();
@@ -171,6 +194,7 @@ int main(int argc, char** argv) {
         else std::printf("  %-34s %u (left alone)\n", kFound[k], s.found);
     }
     if (!any) std::printf("  nothing changed\n");
+    listPlaces(r.spots);
     const Model& after = r.model ? *r.model : *m;
     std::printf("Triangles %s -> %s, volume %.2f -> %.2f mm3, %s\n", count(r.trianglesBefore).c_str(), count(r.trianglesAfter).c_str(),
                 r.volumeBefore, r.volumeAfter, r.watertight ? "watertight" : "still not watertight");

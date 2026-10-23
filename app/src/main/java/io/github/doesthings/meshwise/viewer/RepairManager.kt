@@ -334,7 +334,7 @@ internal class RepairManager(private val vm: ViewerViewModel) : ModelFeature {
         const val MARKER_TAP_DP = 24f
         // Tints: problems (warning amber), changes (ok green), the model as loaded (light grey).
         const val PROBLEM_ARGB = 0xB3F5A524.toInt()
-        const val CHANGED_ARGB = 0x8C59CC4D.toInt()
+        const val CHANGED_ARGB = 0xA659CC4D.toInt()
         const val BEFORE_ARGB = 0xFFC9CED4.toInt()
 
         /** Indices into [RepairUi.spots] that get a marker. */

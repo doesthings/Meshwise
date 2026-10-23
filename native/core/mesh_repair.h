@@ -67,6 +67,7 @@ struct RepairResult {
     std::vector<uint32_t> changedTriangles;
     // Triangles of the input that have a problem the repair finds (ascending, capped).
     std::vector<uint32_t> problemTriangles;
+    // Places to point at, by kind in pipeline order, biggest first, at most kRepairMaxSpotsPerKind each.
     std::vector<RepairSpot> spots;
     uint32_t mask = 0;
     double volumeBefore = 0, volumeAfter = 0;  // signed, mm^3
@@ -95,6 +96,7 @@ struct RepairScan {
 };
 
 constexpr size_t kRepairMaxProblemTriangles = 200000;
+constexpr size_t kRepairMaxSpotsPerKind = 32;
 
 // Finds what repairModel would fix (a dry run without rebuilding the model).
 RepairScan scanRepairs(const Model& m, Progress progress);

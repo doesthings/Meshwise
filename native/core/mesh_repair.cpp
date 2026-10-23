@@ -20,7 +20,7 @@ namespace {
 
 constexpr uint32_t kNone = 0xFFFFFFFFu;
 constexpr uint32_t kCentre = 0xFFFFFFFEu;  // a patch corner at the hole's centre (added later)
-constexpr size_t kMaxSpotsPerKind = 32;
+constexpr size_t kMaxSpotsPerKind = kRepairMaxSpotsPerKind;
 constexpr uint32_t kSmallHoleEdges = 100;     // holes with at most this many edges are filled...
 constexpr float kSmallHolePerimeter = 0.05f;  // ...and so are holes shorter than this share of the part diagonal
 constexpr size_t kLiepaMaxEdges = 200;        // non-planar holes up to this size get the minimum-dihedral patch
@@ -1979,6 +1979,18 @@ RepairResult run(const Model& m, uint32_t mask, const RepairOptions& opt, bool b
             s.fixed = pc.removed && !w.fallback;
             r.spots.push_back(s);
         }
+    }
+    // The places are for pointing at, not for counting: keep the biggest few of each kind.
+    std::stable_sort(r.spots.begin(), r.spots.end(), [](const RepairSpot& a, const RepairSpot& b) {
+        return a.kind != b.kind ? (int)a.kind < (int)b.kind : a.count > b.count;
+    });
+    {
+        size_t kept = 0, run = 0;
+        for (size_t i = 0; i < r.spots.size(); ++i) {
+            run = (i > 0 && r.spots[i].kind == r.spots[i - 1].kind) ? run + 1 : 0;
+            if (run < kMaxSpotsPerKind) r.spots[kept++] = r.spots[i];
+        }
+        r.spots.resize(kept);
     }
     r.watertight = watertight;
     r.trianglesAfter = r.trianglesBefore;

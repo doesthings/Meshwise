@@ -671,6 +671,31 @@ FSV_TEST("repair: an unwelded triangle soup is stitched into a closed box") {
     checkIdempotent(r);
 }
 
+FSV_TEST("repair: places are capped per kind, biggest first") {
+    // 60 one-triangle holes and one square hole (two triangles) on a finely split box.
+    auto box = gridBox({0, 0, 0}, {10, 10, 10}, 20);
+    std::vector<float> t;
+    for (size_t i = 0; i < box.size() / 9; ++i) {
+        const bool small = i % 80 == 2 && i < 80 * 60;  // apart from each other and from the face edges
+        const bool square = i == 4420 || i == 4421;    // one whole grid square in the middle of the last face
+        if (!small && !square) t.insert(t.end(), box.begin() + i * 9, box.begin() + i * 9 + 9);
+    }
+    auto m = stl(t);
+    RepairScan s = scanRepairs(*m, Progress());
+    CHECK(s.found[kindOf(RepairKind::Holes)] == 61);
+    std::vector<RepairSpot> holes;
+    for (const RepairSpot& sp : s.spots)
+        if (sp.kind == RepairKind::Holes) holes.push_back(sp);
+    CHECK(holes.size() == kRepairMaxSpotsPerKind);
+    CHECK(!holes.empty() && holes[0].count == 4);
+    for (size_t i = 1; i < holes.size(); ++i) CHECK(holes[i].count <= holes[i - 1].count);
+    // Kinds stay in pipeline order.
+    for (size_t i = 1; i < s.spots.size(); ++i) CHECK((int)s.spots[i].kind >= (int)s.spots[i - 1].kind);
+    RepairResult r = repair(*m);
+    CHECK(fixedOf(r, RepairKind::Holes) == 61);
+    CHECK(clean(out(r, *m)));
+}
+
 FSV_TEST("repair: cancelling stops with CancelledError") {
     auto m = stl(dropTris(gridBox({0, 0, 0}, {10, 10, 10}, 40), {5}));
     for (float at : {0.05f, 0.3f, 0.7f}) {

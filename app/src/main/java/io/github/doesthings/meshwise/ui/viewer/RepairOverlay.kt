@@ -47,7 +47,9 @@ internal fun RepairOverlay(vm: ViewerViewModel) {
     val before = ui.showingBefore
     val shown = remember(ui) { RepairManager.markerSpots(ui) }
     // World positions change with the print transform, exploded parts and the model; not with the camera.
-    val world = remember(spots, before, print.transform, parts, explode, model) { spots.map { vm.repair.worldOf(it, before) } }
+    val world = remember(shown, spots, before, print.transform, parts, explode, model) {
+        shown.associateWith { vm.repair.worldOf(spots[it], before) }
+    }
     val measurer = rememberTextMeasurer()
     val res = LocalContext.current.resources
     val selected = spots.getOrNull(ui.selected)
@@ -59,11 +61,11 @@ internal fun RepairOverlay(vm: ViewerViewModel) {
         if (camera.width < 2f) return@Canvas
         for (i in shown) {
             if (i == ui.selected) continue
-            val o = camera.project(world[i]) ?: continue
+            val o = camera.project(world[i] ?: continue) ?: continue
             drawMarker(o, fixed = spots[i].fixed && !before, big = false)
         }
         if (selected != null) {
-            val o = camera.project(world[ui.selected]) ?: return@Canvas
+            val o = camera.project(world[ui.selected] ?: return@Canvas) ?: return@Canvas
             drawMarker(o, fixed = selected.fixed && !before, big = true)
             if (label != null) labelBox(measurer, label, Offset(o.x, o.y - 30.dp.toPx()), if (selected.fixed && !before) RepairOk else RepairWarning)
         }
