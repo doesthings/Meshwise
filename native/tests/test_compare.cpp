@@ -373,6 +373,24 @@ FSV_TEST("compare: a bump is material added, a pocket material missing") {
     CHECK(fractionWithin(d, 0.05f) < fractionWithin(d, 5.f));
 }
 
+FSV_TEST("compare: a part made longer keeps its file position") {
+    // The same origin, 10 mm longer: less than 85 % of the surface still meets, but lining it
+    // up would put 5 mm at each end. The change stays at the end that moved.
+    auto a = fromTris(boxTris({0, 0, 0}, {20, 20, 20}));
+    auto b = fromTris(boxTris({0, 0, 0}, {30, 20, 20}));
+    CompareResult r = compareModels(*a, *b, CompareOptions(), Progress());
+    CHECK(r.filePositions);
+    CHECK_NEAR(r.maxMissing, 10.0, 1e-3);
+    CHECK(r.maxAdded < 1e-3f);
+    CHECK(r.regions.size() == 1);
+    if (!r.regions.empty()) CHECK(r.regions[0].centroid.x > 19.f);
+    // Moved as well, it is lined up instead.
+    float A[12];
+    rigid(A, {0, 0, 1}, 90, {50, 0, 0});
+    auto moved = fromTris(transformed(boxTris({0, 0, 0}, {30, 20, 20}), A));
+    CHECK(!compareModels(*a, *moved, CompareOptions(), Progress()).filePositions);
+}
+
 FSV_TEST("compare: sizes and volumes") {
     auto a = fromTris(boxTris({0, 0, 0}, {20, 20, 20}));
     auto b = fromTris(boxTris({0, 0, 0}, {20, 20, 22}));

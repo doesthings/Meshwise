@@ -1155,16 +1155,28 @@ CompareResult compareModels(const Model& a, const CompareMesh& ma, const Model& 
     Xf xf = place;
     r.filePositions = true;
     if (o.mode == AlignMode::Auto) {
-        // Keep the files' own positions when the surfaces already meet there (versions of one
-        // CAD project share a datum; best-fitting would smear a real change over the part).
+        // Keep the files' own positions when the surfaces already meet there: versions of one
+        // CAD project share a datum, and best-fitting would spread a real change over the part
+        // (a part made 10 mm longer would show 5 mm at each end).
         const std::vector<Sample> sa = sampleSurface(a, ma, 2000, 0xA11u);
-        std::vector<float> d;
-        sampleDistances(b, mb, sa, place, true, d);
-        const Fit fit = scoreDistances(std::move(d), tol);
+        auto fitAt = [&](const Xf& x) {
+            std::vector<float> d;
+            sampleDistances(b, mb, sa, x, true, d);
+            return scoreDistances(std::move(d), tol);
+        };
+        const Fit atFile = fitAt(place);
         align.report(0.05f);
-        if (!(fit.rms <= 2.0 * tol && fit.within >= 0.85)) {
-            r.filePositions = false;
-            xf = alignAuto(a, ma, b, mb, place, tol, align.sub(0.05f, 1.f), r.mirrored);
+        if (!(atFile.rms <= 2.0 * tol && atFile.within >= 0.85)) {
+            bool mirrored = false;
+            const Xf fitted = alignAuto(a, ma, b, mb, place, tol, align.sub(0.05f, 0.97f), mirrored);
+            const Fit atFit = fitAt(fitted);
+            // A big change can leave less than 85 % in place; the file positions still win while
+            // they explain as much of the surface as the best fit does.
+            if (!(atFile.within >= 0.5 && atFile.within + 0.02 >= atFit.within)) {
+                r.filePositions = false;
+                r.mirrored = mirrored;
+                xf = fitted;
+            }
         }
     }
     align.report(1.f);
