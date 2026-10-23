@@ -175,6 +175,21 @@ FSV_TEST("printability: thin walls by nozzle, located in the wall") {
     CHECK(first(checkPrintability(*load(binaryStl(wedge), "stl"), options(), Progress()), CheckKind::ThinWall) == std::nullopt);
 }
 
+FSV_TEST("printability: overlapping shells of one mesh are not thin walls") {
+    // An assembly saved as one mesh: the second block reaches 0.05 mm into the first. The slicer
+    // prints their union, so the overlap is no wall.
+    auto pair = boxes({{{0, 0, 0}, {10, 10, 10}}, {{9.95f, 0, 0}, {20, 10, 10}}});
+    CHECK(first(checkPrintability(*pair, options(), Progress()), CheckKind::ThinWall) == std::nullopt);
+    // A real 0.2 mm fin next to it still is one.
+    auto fin = boxes({{{0, 0, 0}, {10, 10, 10}}, {{9.95f, 0, 0}, {20, 10, 10}}, {{25, 0, 0}, {25.2f, 10, 10}}, {{25, 0, 0}, {30, 10, 1}}});
+    CHECK(first(checkPrintability(*fin, options(), Progress()), CheckKind::ThinWall) != std::nullopt);
+    // A pin pushed into a hole of the same mesh fills it: no small hole.
+    std::vector<float> tris = washerTris(10, 0.3f, 3, 64);
+    auto pin = boxTris({-0.4f, -0.4f, 0}, {0.4f, 0.4f, 3});
+    tris.insert(tris.end(), pin.begin(), pin.end());
+    CHECK(first(checkPrintability(*load(binaryStl(tris), "stl"), options(), Progress()), CheckKind::SmallHole) == std::nullopt);
+}
+
 FSV_TEST("printability: small holes, small details") {
     auto plate = load(binaryStl(washerTris(10, 0.15f, 3, 64)), "stl");  // a 0.3 mm hole
     CheckReport r = checkPrintability(*plate, options(), Progress());

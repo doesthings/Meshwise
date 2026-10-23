@@ -311,6 +311,8 @@ struct SegIndex {
 
     void build(const std::vector<Seg>& segs, double bucket) {
         nx = ny = 0;
+        stamp.assign(segs.size(), 0u);
+        tick = 0;
         if (segs.empty()) return;
         float lx = segs[0].ax, ly = segs[0].ay, hx = lx, hy = ly;
         for (const Seg& s : segs) {
@@ -347,8 +349,40 @@ struct SegIndex {
         for (size_t i = start.size() - 1; i > 0; --i) start[i] = start[i - 1];
         start[0] = 0;
     }
+    mutable std::vector<uint32_t> stamp;  // scratch for inside()
+    mutable uint32_t tick = 0;
+
     int cellX(double x) const { return std::clamp((int)((x - x0) / b), 0, nx - 1); }
     int cellY(double y) const { return std::clamp((int)((y - y0) / b), 0, ny - 1); }
+
+    // Whether (x, y) is inside the solid of all the segments (non-zero winding), counting the
+    // contours crossed to the right of it. `stamp` (one per segment) and `tick` keep a segment
+    // that lies in several buckets from counting twice.
+    bool inside(const std::vector<Seg>& segs, double x, double y) const {
+        if (nx == 0) return false;
+        if (stamp.size() != segs.size()) {
+            stamp.assign(segs.size(), 0u);
+            tick = 0;
+        }
+        if (++tick == 0) {
+            std::fill(stamp.begin(), stamp.end(), 0u);
+            tick = 1;
+        }
+        int wind = 0;
+        const size_t row = (size_t)cellY(y) * nx;
+        for (int bx = cellX(x); bx < nx; ++bx)
+            for (uint32_t k = start[row + bx]; k < start[row + bx + 1]; ++k) {
+                const uint32_t si = items[k];
+                if (stamp[si] == tick) continue;
+                stamp[si] = tick;
+                const Seg& sg = segs[si];
+                const bool a = sg.ay <= y, b = sg.by <= y;
+                if (a == b) continue;
+                const double t = (y - sg.ay) / (sg.by - sg.ay);
+                if (sg.ax + (sg.bx - sg.ax) * t > x) wind += b ? -1 : 1;
+            }
+        return wind != 0;
+    }
 
     // Calls f(segment index) for the segments in the buckets that overlap the box (a segment
     // can come more than once).
@@ -412,6 +446,10 @@ void findThin(const std::vector<Seg>& segs, const std::vector<uint16_t>& segPart
             if (hit < 0 || !exits || flat[hit]) continue;
             const Seg& o = segs[hit];
             if (o.ka == s.ka || o.ka == s.kb || o.kb == s.ka || o.kb == s.kb) continue;
+            // Shells of one part that overlap (an assembly saved as one mesh) are printed as their
+            // union: where the solid goes on past the contour the ray met, there is no wall.
+            const double past = best + 0.005 + 0.05 * best;
+            if (index.inside(segs, px + dx * past, py + dy * past)) continue;
             out.push_back({(float)(px + dx * best * 0.5), (float)(py + dy * best * 0.5), (float)best, s.tri, segs[hit].tri});
         }
     }
@@ -924,6 +962,7 @@ PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress pro
                 segFlat[i] = std::fabs(n.z) > 0.8f * length(n);  // within ~37° of horizontal
             }
             segSkip.assign(ns, 0);
+            segIndex.build(L.segs, w);
 
             // Details (small outer contours) and holes (small round inner ones).
             std::vector<int> loopFinding(L.loops.size(), -1);
@@ -965,9 +1004,8 @@ PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress pro
                 }
                 f.x = std::fabs(a2) > 1e-12 ? (float)(cx / (3 * a2)) : 0.5f * (f.x0 + f.x1);
                 f.y = std::fabs(a2) > 1e-12 ? (float)(cy / (3 * a2)) : 0.5f * (f.y0 + f.y1);
-                // With several parts, another part can fill the hole.
-                if (f.kind == LayerFinding::kHole && m.parts.size() > 1 && f.value > 2 * c && L.inside[(size_t)g.cellY(f.y) * g.nx + g.cellX(f.x)])
-                    continue;
+                // Another part (or another shell of the same mesh) can fill the hole.
+                if (f.kind == LayerFinding::kHole && segIndex.inside(L.segs, f.x, f.y)) continue;
                 loopFinding[li] = (int)found.size();
                 found.push_back(f);
             }
@@ -989,10 +1027,7 @@ PrintEstimate estimatePrint(const Model& m, const PrintSettings& s, Progress pro
 
             // Thin walls: where a ray into the solid leaves it again within the line width.
             thin.clear();
-            if (ns > 0) {
-                segIndex.build(L.segs, w);
-                findThin(L.segs, segPart, segSkip, segFlat, segIndex, w, 0.75 * w, thin);
-            }
+            if (ns > 0) findThin(L.segs, segPart, segSkip, segFlat, segIndex, w, 0.75 * w, thin);
             if (!thin.empty()) {
                 const double step = 0.75 * w;
                 spots.resize(thin.size());
