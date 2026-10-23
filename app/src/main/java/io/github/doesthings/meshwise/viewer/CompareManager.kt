@@ -317,8 +317,6 @@ internal class CompareManager(private val vm: ViewerViewModel) : ModelFeature {
         vm.requestRender()
     }
 
-    fun clearError() = _ui.update { it.copy(error = null) }
-
     fun setView(v: CompareView) {
         if (_ui.value.view == v) return
         _ui.update { it.copy(view = v) }
