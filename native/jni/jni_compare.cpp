@@ -20,6 +20,8 @@ struct CompareSlot {
     std::mutex mu;
     std::shared_ptr<const fsv::Model> other;            // B, as loaded
     std::shared_ptr<const fsv::CompareMesh> otherMesh;  // B prepared (kept across runs)
+    std::shared_ptr<const fsv::CompareMesh> thisMesh;   // A prepared, while A stays on screen
+    std::weak_ptr<const fsv::Model> thisMeshFor;
     std::shared_ptr<const fsv::CompareResult> result;
     std::shared_ptr<const std::vector<float>> deviationA, deviationB;  // per render vertex, given to the engine
     std::weak_ptr<const fsv::Model> resultFor;          // the A of `result`
@@ -60,6 +62,27 @@ jfloatArray floats(JNIEnv* env, const std::vector<float>& v) {
     return out;
 }
 
+// For calls made on the UI thread: never throws (a failure just reports false).
+template <typename F>
+jboolean quietly(F&& fn) {
+    try {
+        return fn() ? JNI_TRUE : JNI_FALSE;
+    } catch (...) {
+        return JNI_FALSE;
+    }
+}
+
+void forget(CompareSlot& s) {
+    s.otherMesh.reset();
+    s.thisMesh.reset();
+    s.thisMeshFor.reset();
+    s.result.reset();
+    s.deviationA.reset();
+    s.deviationB.reset();
+    s.resultFor.reset();
+    s.resultOther.reset();
+}
+
 void putBox(std::vector<double>& v, const fsv::Box3& b) {
     const fsv::Box3 x = b.valid() ? b : fsv::Box3{fsv::Vec3(0, 0, 0), fsv::Vec3(0, 0, 0)};
     v.insert(v.end(), {x.min.x, x.min.y, x.min.z, x.max.x, x.max.y, x.max.z});
@@ -77,13 +100,8 @@ FSV_COMPARE_JNI(void, nativeSetOther)(JNIEnv*, jclass, jlong h, jlong m) {
     if (!h) return;
     auto slot = slotOf(E(h));
     std::lock_guard<std::mutex> lk(slot->mu);
+    forget(*slot);
     slot->other = std::move(sp);
-    slot->otherMesh.reset();
-    slot->result.reset();
-    slot->deviationA.reset();
-    slot->deviationB.reset();
-    slot->resultFor.reset();
-    slot->resultOther.reset();
 }
 
 // Forgets the other version and the result (the engine's overlay and per-vertex values are
@@ -92,13 +110,8 @@ FSV_COMPARE_JNI(void, nativeClear)(JNIEnv*, jclass, jlong h) {
     if (!h) return;
     auto slot = slotOf(E(h));
     std::lock_guard<std::mutex> lk(slot->mu);
+    forget(*slot);
     slot->other.reset();
-    slot->otherMesh.reset();
-    slot->result.reset();
-    slot->deviationA.reset();
-    slot->deviationB.reset();
-    slot->resultFor.reset();
-    slot->resultOther.reset();
 }
 
 FSV_COMPARE_JNI(jboolean, nativeHasOther)(JNIEnv*, jclass, jlong h) {
@@ -132,11 +145,13 @@ FSV_COMPARE_JNI(jdoubleArray, nativeRun)(JNIEnv* env, jclass, jlong h, jint mode
         auto bvh = eh->engine.bvh();
         if (eh->engine.model() != a) bvh.reset();  // replaced in between: build our own
         std::shared_ptr<const fsv::Model> b;
-        std::shared_ptr<const fsv::CompareMesh> mb;
+        std::shared_ptr<const fsv::CompareMesh> ma, mb;
         {
             std::lock_guard<std::mutex> lk(slot->mu);
             b = slot->other;
             mb = slot->otherMesh;
+            if (a && slot->thisMeshFor.lock() == a) ma = slot->thisMesh;
+            else slot->thisMesh.reset();  // for a model no longer shown
         }
         if (!a || !b) return nullptr;
         fsv::CompareOptions o;
@@ -145,7 +160,16 @@ FSV_COMPARE_JNI(jdoubleArray, nativeRun)(JNIEnv* env, jclass, jlong h, jint mode
         o.scaleB = scaleB > 0 ? scaleB : 1.f;
         if (placement && env->GetArrayLength(placement) >= 12) env->GetFloatArrayRegion(placement, 0, 12, o.placement);
         fsv::Progress p(makeProgress(env, progress));
-        auto ma = fsv::prepareCompareMesh(*a, bvh, p.sub(0.f, mb ? 0.2f : 0.1f));
+        // A is prepared once while it stays on screen (a new alignment or scale reuses it).
+        if (!ma) {
+            std::shared_ptr<const fsv::CompareMesh> built = fsv::prepareCompareMesh(*a, bvh, p.sub(0.f, mb ? 0.2f : 0.1f));
+            ma = built;
+            std::lock_guard<std::mutex> lk(slot->mu);
+            if (slot->other == b) {
+                slot->thisMesh = built;
+                slot->thisMeshFor = a;
+            }
+        }
         if (!mb) {
             std::shared_ptr<const fsv::CompareMesh> built = fsv::prepareCompareMesh(*b, nullptr, p.sub(0.1f, 0.2f));
             mb = built;
@@ -153,7 +177,6 @@ FSV_COMPARE_JNI(jdoubleArray, nativeRun)(JNIEnv* env, jclass, jlong h, jint mode
             if (slot->other == b) slot->otherMesh = built;
         }
         auto r = std::make_shared<fsv::CompareResult>(fsv::compareModels(*a, *ma, *b, *mb, o, p.sub(0.2f, 1.f)));
-        ma.reset();
         auto devA = std::make_shared<const std::vector<float>>(std::move(r->deviationA));
         auto devB = std::make_shared<const std::vector<float>>(std::move(r->deviationB));
         {
@@ -241,24 +264,57 @@ FSV_COMPARE_JNI(jfloatArray, nativeHistogram)(JNIEnv* env, jclass, jlong h) {
 }
 
 // Gives the engine this model's signed differences as per-vertex values (for the Deviation
-// shading). False when there is no current result.
+// shading). False when there is no current result. Cheap (the values are shared, not copied).
 FSV_COMPARE_JNI(jboolean, nativeShowScalars)(JNIEnv*, jclass, jlong h) {
     if (!h) return JNI_FALSE;
-    Current c;
-    if (!current(E(h), c) || !c.deviationA || c.deviationA->size() != c.a->vertexCount()) return JNI_FALSE;
-    return E(h)->engine.setScalars(c.deviationA, c.a.get()) ? JNI_TRUE : JNI_FALSE;
+    return quietly([&] {
+        Current c;
+        if (!current(E(h), c) || !c.deviationA || c.deviationA->size() != c.a->vertexCount()) return false;
+        return E(h)->engine.setScalars(c.deviationA, c.a.get());
+    });
 }
 
 // Draws the other version lined up with this one: style 0 see-through, 1 solid; argb its
-// colour; withScalars colours it by its own differences instead (with the Deviation shading).
-// False when there is no current result.
+// colour; withScalars colours it by its differences instead (with the Deviation shading; signed
+// from this model's side, like the heat map). False when there is no current result. Cheap.
 FSV_COMPARE_JNI(jboolean, nativeShowOverlay)(JNIEnv*, jclass, jlong h, jint style, jint argb, jboolean withScalars) {
     if (!h) return JNI_FALSE;
-    Current c;
-    if (!current(E(h), c)) return JNI_FALSE;
-    std::shared_ptr<const std::vector<float>> scalars;
-    if (withScalars == JNI_TRUE && c.deviationB && c.deviationB->size() == c.b->vertexCount()) scalars = c.deviationB;
-    E(h)->engine.setOverlay(c.b, c.result->affine, fsv::argbToRgba((uint32_t)argb),
-                            style == 1 ? fsv::Engine::kOverlaySolid : fsv::Engine::kOverlayGhost, scalars);
-    return JNI_TRUE;
+    return quietly([&] {
+        Current c;
+        if (!current(E(h), c)) return false;
+        std::shared_ptr<const std::vector<float>> scalars;
+        if (withScalars == JNI_TRUE && c.deviationB && c.deviationB->size() == c.b->vertexCount()) scalars = c.deviationB;
+        E(h)->engine.setOverlay(c.b, c.result->affine, fsv::argbToRgba((uint32_t)argb),
+                                style == 1 ? fsv::Engine::kOverlaySolid : fsv::Engine::kOverlayGhost, scalars);
+        return true;
+    });
+}
+
+// Tints the triangles of change region `index` (as listed by nativeRegions for `tol`): on this
+// model, or on the other version when the region was found there (that needs the other version
+// shown with nativeShowOverlay). False when there is nothing to tint. Linear in the triangles;
+// call it off the UI thread for big models.
+FSV_COMPARE_JNI(jboolean, nativeHighlightRegion)(JNIEnv* env, jclass, jlong h, jfloat tol, jint index, jint argb) {
+    return guarded(env, [&]() -> jboolean {
+        if (!h || index < 0) return JNI_FALSE;
+        Current c;
+        if (!current(E(h), c)) return JNI_FALSE;
+        bool onOther = false;
+        auto tris = std::make_shared<const std::vector<uint32_t>>(
+            fsv::compareRegionTriangles(*c.result, *c.a, *c.b, tol > 0 ? tol : 0.1f, (size_t)index, &onOther));
+        if (tris->empty()) return JNI_FALSE;
+        const fsv::Model* owner = onOther ? c.b.get() : c.a.get();
+        return E(h)->engine.setHighlight(tris, fsv::argbToRgba((uint32_t)argb), owner) ? JNI_TRUE : JNI_FALSE;
+    }, (jboolean)JNI_FALSE);
+}
+
+// What the engine shows besides the model, for tests: [overlay shown, shown model hidden,
+// highlight shown]. Null with a released engine.
+FSV_COMPARE_JNI(jbooleanArray, nativeViewState)(JNIEnv* env, jclass, jlong h) {
+    if (!h) return nullptr;
+    const fsv::Engine& e = E(h)->engine;
+    const jboolean v[3] = {(jboolean)e.hasOverlay(), (jboolean)e.hideMain(), (jboolean)e.hasHighlight()};
+    jbooleanArray out = env->NewBooleanArray(3);
+    if (out) env->SetBooleanArrayRegion(out, 0, 3, v);
+    return out;
 }

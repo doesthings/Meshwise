@@ -9,7 +9,9 @@
 //   --crease DEG          crease angle used when loading (default 35, as the app)
 //   --scalars FILE        write this model's per-vertex deviation (float32, render-vertex order)
 //                         for fsv_render --scalars FILE --mode deviation
-//   --scalars-other FILE  the same for the other model (fsv_render --overlay-scalars)
+//   --scalars-other FILE  the same for the other model, signed from this model's side like the
+//                         app's "Other" view (fsv_render --overlay-scalars FILE
+//                         --overlay-style solid --hide-main --mode deviation)
 //   --quiet               only the summary lines
 //
 // The line "overlay-affine:" gives the 12 numbers for fsv_render --overlay-affine, which places

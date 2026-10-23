@@ -663,12 +663,13 @@ struct RegionAcc {
 
 // Connected patches of one model's surface (vertex-connected triangles with a vertex beyond the
 // tolerance, split by sign). Values are in A's units; `areaScale` turns this model's areas into
-// A's units.
+// A's units. `faceRegion` (optional) receives each triangle's patch (its `id`, kNone for none).
 std::vector<CompareRegion> regionsOn(const Model& m, const std::vector<float>& dev, const std::vector<uint32_t>& dir, float tol,
-                                     double areaScale) {
+                                     double areaScale, std::vector<uint32_t>* faceRegion = nullptr) {
     std::vector<CompareRegion> out;
     const size_t nf = m.triangleCount();
     const size_t np = dev.size();
+    if (faceRegion) faceRegion->assign(nf, kNone);
     if (nf == 0 || np == 0 || dir.size() != np) return out;
     const uint32_t* I = m.indices.data();
     const uint32_t* PID = m.posIds.data();
@@ -710,6 +711,7 @@ std::vector<CompareRegion> regionsOn(const Model& m, const std::vector<float>& d
             acc.back().r.sign = sign[f];
         }
         RegionAcc& R = acc[ri];
+        if (faceRegion) (*faceRegion)[f] = ri;
         const Vec3 a = m.vertex(I[3 * f]), b = m.vertex(I[3 * f + 1]), c = m.vertex(I[3 * f + 2]);
         Vec3 cr = cross(b - a, c - a);
         const float l = length(cr);
@@ -749,12 +751,18 @@ std::vector<CompareRegion> regionsOn(const Model& m, const std::vector<float>& d
         ++R.r.triangles;
     }
     out.reserve(acc.size());
-    for (RegionAcc& R : acc) {
+    std::vector<uint32_t> idOf(acc.size(), kNone);
+    for (size_t i = 0; i < acc.size(); ++i) {
+        RegionAcc& R = acc[i];
         if (!(R.cw > 0) || !(R.r.area > 1e-9)) continue;
         R.r.centroid = Vec3((float)(R.cx / R.cw), (float)(R.cy / R.cw), (float)(R.cz / R.cw));
         R.r.normal = normalize(Vec3((float)R.nx, (float)R.ny, (float)R.nz));
+        R.r.id = idOf[i] = (uint32_t)out.size();
         out.push_back(R.r);
     }
+    if (faceRegion)
+        for (uint32_t& g : *faceRegion)
+            if (g != kNone) g = idOf[g];
     return out;
 }
 
@@ -1043,6 +1051,23 @@ std::vector<CompareRegion> compareRegions(const CompareResult& r, const Model& a
     return out;
 }
 
+std::vector<uint32_t> compareRegionTriangles(const CompareResult& r, const Model& a, const Model& b, float tol, size_t index, bool* onOther) {
+    tol = std::max(tol, 1e-4f);
+    std::vector<uint32_t> tris;
+    const std::vector<CompareRegion> regions = compareRegions(r, a, b, tol);
+    if (onOther) *onOther = false;
+    if (index >= regions.size()) return tris;
+    const CompareRegion& g = regions[index];
+    if (onOther) *onOther = g.onOther;
+    std::vector<uint32_t> faceRegion;
+    if (g.onOther) regionsOn(b, r.positionDevB, r.positionDirB, tol, (double)r.scaleB * r.scaleB, &faceRegion);
+    else regionsOn(a, r.positionDevA, r.positionDirA, tol, 1.0, &faceRegion);
+    tris.reserve(g.triangles);
+    for (size_t f = 0; f < faceRegion.size(); ++f)
+        if (faceRegion[f] == g.id) tris.push_back((uint32_t)f);
+    return tris;
+}
+
 CompareResult compareModels(const Model& a, const CompareMesh& ma, const Model& b, const CompareMesh& mb, const CompareOptions& o,
                             Progress progress) {
     const auto start = Clock::now();
@@ -1137,7 +1162,7 @@ CompareResult compareModels(const Model& a, const CompareMesh& ma, const Model& 
     r.deviationA.resize(a.vertexCount());
     r.deviationB.resize(b.vertexCount());
     for (size_t v = 0; v < a.vertexCount(); ++v) r.deviationA[v] = r.positionDevA[a.posIds[v]];
-    for (size_t v = 0; v < b.vertexCount(); ++v) r.deviationB[v] = r.positionDevB[b.posIds[v]];
+    for (size_t v = 0; v < b.vertexCount(); ++v) r.deviationB[v] = -r.positionDevB[b.posIds[v]];
 
     // ---- statistics, area-weighted over both surfaces
     {

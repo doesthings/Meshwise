@@ -65,6 +65,7 @@ struct CompareRegion {
     Vec3 centroid, normal; // A's frame; normal points out of the surface the change is on
     Box3 bounds;           // A's frame
     uint32_t triangles = 0;
+    uint32_t id = 0;       // which patch of its surface (for compareRegionTriangles)
 };
 
 enum class HoleChange : int { Same = 0, Changed = 1, New = 2, Removed = 3 };
@@ -92,7 +93,8 @@ struct CompareResult {
     float alignRms = 0;          // mm, trimmed RMS of B's samples to A after alignment
     float alignWithin = 0;       // fraction of B's samples within the tolerance of A
 
-    // Signed distance per render vertex: A's to B (for the heat map), B's to A (other view).
+    // Per render vertex, for the Deviation shading: A's signed distance to B (the heat map), and
+    // B's to A with the sign turned, so both read from A's side (+ material A has and B lacks).
     std::vector<float> deviationA, deviationB;
     // The same per welded position, with the direction to the other surface packed as 3 int8;
     // regions are regrouped from these when the tolerance changes.
@@ -137,6 +139,11 @@ CompareResult compareModels(const Model& a, const Model& b, const CompareOptions
 // Regroups the differences of `r` into regions for another tolerance (no new measuring).
 std::vector<CompareRegion> compareRegions(const CompareResult& r, const Model& a, const Model& b, float tolerance,
                                           uint32_t* total = nullptr);
+
+// The triangles of region `index` of compareRegions(r, a, b, tolerance): on A, or on B when
+// the region was found there (`onOther` says which). Empty when there is no such region.
+std::vector<uint32_t> compareRegionTriangles(const CompareResult& r, const Model& a, const Model& b, float tolerance, size_t index,
+                                             bool* onOther = nullptr);
 
 // Fraction of the compared area whose |difference| is within `tolerance` (from the histogram).
 double fractionWithin(const CompareResult& r, float tolerance);

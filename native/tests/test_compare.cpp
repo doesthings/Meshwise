@@ -1,4 +1,5 @@
 // Tests for model version comparison (compare.h), the BVH closest-point query and the hole scan.
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <random>
@@ -309,6 +310,17 @@ FSV_TEST("compare: a bump is material added, a pocket material missing") {
     }
     CHECK_NEAR(r.maxAdded, 2.0, 1e-3);
     CHECK(r.maxMissing < 1e-3f);
+    // The region's triangles: all on the bump, as many as the region counts.
+    bool other = true;
+    std::vector<uint32_t> tris = compareRegionTriangles(r, *withBump, *plain, 0.1f, 0, &other);
+    CHECK(!other);
+    CHECK(!tris.empty() && !r.regions.empty() && tris.size() == r.regions[0].triangles);
+    bool onBump = true;
+    for (uint32_t t : tris)
+        for (int k = 0; k < 3; ++k) onBump = onBump && withBump->vertex(withBump->indices[3 * t + k]).z > 19.99f;
+    CHECK(onBump);
+    CHECK(compareRegionTriangles(r, *withBump, *plain, 0.1f, 1).empty());
+    CHECK(compareRegionTriangles(r, *withBump, *plain, 5.f, 0).empty());
 
     // The other way round the bump is on the other version only: material missing here.
     CompareResult m = compareModels(*plain, *withBump, CompareOptions(), Progress());
@@ -320,6 +332,18 @@ FSV_TEST("compare: a bump is material added, a pocket material missing") {
         CHECK(m.regions[0].centroid.z > 20.5f);
     }
     CHECK_NEAR(m.maxMissing, 2.0, 1e-3);
+    // Found on the other version: its triangles are the other's, and the other's values read
+    // from this model's side (negative: material missing here).
+    other = false;
+    tris = compareRegionTriangles(m, *plain, *withBump, 0.1f, 0, &other);
+    CHECK(other);
+    CHECK(!tris.empty());
+    onBump = true;
+    for (uint32_t t : tris)
+        for (int k = 0; k < 3; ++k) onBump = onBump && withBump->vertex(withBump->indices[3 * t + k]).z > 19.99f;
+    CHECK(onBump);
+    CHECK_NEAR(*std::min_element(m.deviationB.begin(), m.deviationB.end()), -2.0, 1e-3);
+    CHECK(*std::max_element(m.deviationB.begin(), m.deviationB.end()) < 1e-3f);
 
     // A pocket in this model: missing material, found on this model's own surface.
     auto pocket = fromTris(pocketBoxTris(3));
