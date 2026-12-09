@@ -364,7 +364,8 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
 
     // ------------------------------------------------------------------ loading
 
-    fun open(source: ModelSource, recentId: String? = null) {
+    /** Opens [requested]; when it can't be read any more and there is a [fallback] (a kept copy), opens that instead. */
+    fun open(requested: ModelSource, recentId: String? = null, fallback: ModelSource? = null) {
         loadJob?.cancel()
         val opener = app.opener
         _loading.value = LoadingState("", LoadStage.Reading, 0f)
@@ -372,6 +373,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
             var loaded: LoadedModel? = null
             var name = "model"
             try {
+                val source = if (fallback != null && !withContext(Dispatchers.IO) { opener.canRead(requested) }) fallback else requested
                 // Content-provider queries can be slow (cloud documents): keep them off Main.
                 withContext(Dispatchers.IO) { runCatching { opener.meta(source) }.getOrNull() }?.let { name = it.name }
                 _loading.value = LoadingState(name, LoadStage.Reading, 0f)
@@ -407,13 +409,15 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openRecent(r: RecentFile) {
-        val local = r.localCopy?.let { File(it) }?.takeIf { it.exists() }
-        val src = if (local != null) ModelSource.FromFile(local) else ModelSource.parse(r.source)
-        if (src == null) {
-            app.recents.remove(r.id)
-            return
+        // The file itself comes first, so a file that was changed since is read again; the copy
+        // kept at the first open is only for when the file can no longer be read.
+        val original = ModelSource.parse(r.source)
+        val local = r.localCopy?.let { File(it) }?.takeIf { it.exists() }?.let { ModelSource.FromFile(it) }
+        when {
+            original != null -> open(original, r.id, fallback = local)
+            local != null -> open(local, r.id)
+            else -> app.recents.remove(r.id)
         }
-        open(src, r.id)
     }
 
     fun openSample(assetPath: String) = open(ModelSource.FromAsset(assetPath))
@@ -482,9 +486,11 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
             localCopy = existing?.localCopy,
         )
         app.recents.add(entry)
-        if (source is ModelSource.FromUri && source.uri.scheme == "content" && existing?.localCopy == null && !hasPersistedPermission(source.uri)) {
+        if (source is ModelSource.FromUri && source.uri.scheme == "content" && !hasPersistedPermission(source.uri)) {
+            // Keep (or refresh) a copy so the recent entry still opens once this access is gone.
             viewModelScope.launch(Dispatchers.IO) {
-                val target = File(app.recents.copyDir(), id + "." + ModelFormat.extensionOf(loaded.displayName).ifEmpty { "bin" })
+                val target = existing?.localCopy?.let { File(it) }
+                    ?: File(app.recents.copyDir(), id + "." + ModelFormat.extensionOf(loaded.displayName).ifEmpty { "bin" })
                 if (app.opener.keepCopy(source.uri, target)) app.recents.add(entry.copy(localCopy = target.absolutePath))
             }
         }

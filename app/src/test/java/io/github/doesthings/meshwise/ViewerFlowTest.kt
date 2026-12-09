@@ -179,13 +179,55 @@ class ViewerFlowTest {
     }
 
     @Test
+    fun cadCacheFollowsTheFileContent() {
+        // A changed dimension keeps the size: the cache must still tell the two files apart.
+        val app = ApplicationProvider.getApplicationContext<MeshwiseApp>()
+        val dir = java.io.File(app.cacheDir, "cache_test").apply { mkdirs() }
+        val a = java.io.File(dir, "build.step").apply { writeText("#20 = CARTESIAN_POINT('',(0.,-55.,-3.));\n") }
+        val first = app.opener.cadCacheFile(a, 1)
+        a.writeText("#20 = CARTESIAN_POINT('',(0.,-45.,-3.));\n")
+        val second = app.opener.cadCacheFile(a, 1)
+        assertTrue(first != second)
+        a.writeText("#20 = CARTESIAN_POINT('',(0.,-55.,-3.));\n")
+        assertEquals(first, app.opener.cadCacheFile(a, 1))
+        assertTrue(app.opener.cadCacheFile(a, 2) != first)
+    }
+
+    private fun triangleStl(f: java.io.File, size: Float) = f.apply {
+        writeText("solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex $size 0 0\nvertex 0 $size 0\nendloop\nendfacet\nendsolid t\n")
+    }
+
+    @Test
+    fun recentOpensTheFileBeforeItsKeptCopy() {
+        val app = ApplicationProvider.getApplicationContext<MeshwiseApp>()
+        val dir = java.io.File(app.cacheDir, "recent_test").apply { mkdirs() }
+        val file = triangleStl(java.io.File(dir, "part.stl"), 10f)
+        val copy = triangleStl(java.io.File(dir, "kept.stl"), 20f)
+        val r = io.github.doesthings.meshwise.data.RecentFile(
+            id = "recent-test", source = "file:" + file.absolutePath, name = "part.stl", format = "STL", size = file.length(),
+            openedAt = 1L, triangles = 1, parts = 1, localCopy = copy.absolutePath,
+        )
+        vm.openRecent(r)
+        awaitUntil { vm.model.value != null && vm.loading.value == null }
+        assertEquals(10f, vm.model.value!!.bounds.size.x, 1e-3f)
+        // The file was edited since it was opened: reopening shows the new version.
+        triangleStl(file, 12f)
+        vm.openRecent(r)
+        awaitUntil { vm.loading.value == null && vm.model.value?.bounds?.size?.x == 12f }
+        // The file is gone: the kept copy opens instead.
+        file.delete()
+        vm.openRecent(r)
+        awaitUntil { vm.loading.value == null && vm.model.value?.bounds?.size?.x == 20f }
+    }
+
+    @Test
     fun smartMeasureOnAStepAssembly() {
         // Seed the CAD cache with the tessellated STEP sample (the CAD kernel isn't on the JVM).
         val app = ApplicationProvider.getApplicationContext<MeshwiseApp>()
         val src = io.github.doesthings.meshwise.data.ModelSource.FromAsset("samples/bearing_assembly.step")
         val meta = app.opener.meta(src)
         val input = app.opener.localInputFor(src, meta)
-        val cache = app.opener.cadCacheFile(src, meta, input, app.settings.current.cadQuality)
+        val cache = app.opener.cadCacheFile(input, app.settings.current.cadQuality)
         javaClass.classLoader!!.getResourceAsStream("bearing_assembly.fsm").use { i -> cache.outputStream().use { i.copyTo(it) } }
         vm.open(src)
         awaitUntil { vm.model.value != null && vm.loading.value == null }

@@ -139,10 +139,27 @@ class ModelOpener(private val context: Context, private val settings: Settings) 
     /** Local copy of a CAD source (content URIs and assets are copied into the cache). */
     fun localInputFor(source: ModelSource, meta: SourceMeta): File = localFile(source, meta, "cad_in")
 
-    /** Where the tessellated result of a CAD file is cached; reopening it skips the CAD kernel. */
-    fun cadCacheFile(source: ModelSource, meta: SourceMeta, input: File, quality: Int): File {
-        val key = sha1("${source.key}|${input.length()}|${meta.lastModified}|${input.lastModified()}|q$quality")
+    /**
+     * Where the tessellated result of a CAD file is cached; reopening it skips the CAD kernel.
+     * Keyed by the file's bytes: an edit that keeps the name, size and even the timestamp (a
+     * changed dimension in a STEP file) still gets converted again.
+     */
+    fun cadCacheFile(input: File, quality: Int): File {
+        val key = sha1("cad2|${sha1(input)}|q$quality")
         return File(File(cacheDir, "cad").apply { mkdirs() }, "$key.fsm")
+    }
+
+    /** Whether [source] can be opened right now (the file still exists and access was not revoked). */
+    fun canRead(source: ModelSource): Boolean = try {
+        when (source) {
+            is ModelSource.FromFile -> source.file.canRead()
+            is ModelSource.FromAsset -> true
+            is ModelSource.FromUri ->
+                if (source.uri.scheme == "file") File(source.uri.path ?: "").canRead()
+                else context.contentResolver.openFileDescriptor(source.uri, "r")?.use { true } ?: false
+        }
+    } catch (_: Exception) {
+        false
     }
 
     /** Returns a local file for any source (copying content URIs and assets). */
@@ -154,10 +171,9 @@ class ModelOpener(private val context: Context, private val settings: Settings) 
             else {
                 val dir = File(cacheDir, subdir).apply { mkdirs() }
                 val out = File(dir, sha1(source.key) + "." + ModelFormat.extensionOf(meta.name).ifEmpty { "bin" })
-                if (!(out.exists() && meta.size > 0 && out.length() == meta.size)) {
-                    context.contentResolver.openInputStream(source.uri)?.use { input -> copyTo(input, out) }
-                        ?: throw IOException("Could not open the file")
-                }
+                // Always copy again: the file may have been replaced by one of the same size.
+                context.contentResolver.openInputStream(source.uri)?.use { input -> copyTo(input, out) }
+                    ?: throw IOException("Could not open the file")
                 out
             }
         }
@@ -169,7 +185,7 @@ class ModelOpener(private val context: Context, private val settings: Settings) 
     ): Long {
         onProgress(LoadStage.Cad, 0f)
         val input = localInputFor(source, meta)
-        val cacheFile = cadCacheFile(source, meta, input, v.cadQuality)
+        val cacheFile = cadCacheFile(input, v.cadQuality)
         if (!cacheFile.exists() || cacheFile.length() < 16) {
             val tmp = File(cacheFile.parentFile, cacheFile.nameWithoutExtension + ".tmp")
             cad.import(input, format.extensions.first(), tmp, v.cadQuality) { f -> onProgress(LoadStage.Cad, f * 0.9f) }

@@ -107,7 +107,7 @@ class ScreenshotTest {
         val src = ModelSource.FromAsset("samples/bearing_assembly.step")
         val meta = app.opener.meta(src)
         val input = app.opener.localInputFor(src, meta)
-        val cache = app.opener.cadCacheFile(src, meta, input, app.settings.current.cadQuality)
+        val cache = app.opener.cadCacheFile(input, app.settings.current.cadQuality)
         javaClass.classLoader!!.getResourceAsStream("bearing_assembly.fsm").use { i -> cache.outputStream().use { i.copyTo(it) } }
         open(src)
     }

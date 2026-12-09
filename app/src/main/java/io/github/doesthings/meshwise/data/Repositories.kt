@@ -42,6 +42,20 @@ fun sha1(s: String): String {
     return md.joinToString("") { "%02x".format(it) }
 }
 
+/** SHA-1 of a file's bytes. */
+fun sha1(f: java.io.File): String {
+    val md = MessageDigest.getInstance("SHA-1")
+    f.inputStream().use { input ->
+        val buf = ByteArray(1 shl 16)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            md.update(buf, 0, n)
+        }
+    }
+    return md.digest().joinToString("") { "%02x".format(it) }
+}
+
 data class RecentFile(
     val id: String,
     val source: String,
