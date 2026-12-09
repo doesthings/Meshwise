@@ -4,6 +4,49 @@ All notable changes to Meshwise are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). From 1.3.1 on, most releases raise only
 the last number; see [version numbers](docs/RELEASING.md#version-numbers).
 
+## [1.4.0] - 2026-12-09
+
+Fix broken meshes in one tap, see what changed between two versions, and check a model against
+your printer before you slice it.
+
+### Added
+- **Repair** tab in the Analyze tool (it replaces the Mesh check tab). It lists what is wrong
+  with the mesh in plain words, and **Repair all** fixes it in one tap: faces turned inside out,
+  holes and cracks, faces with no area, duplicate faces, edges shared by more than two faces, and
+  loose bits of debris. Large holes are only filled when you ask, because filling them can change
+  the shape.
+  - Every repair has its own switch, so one can be undone without the others.
+  - **Before / After**: hold Before to see the model as it was loaded, with its problem areas
+    marked; After marks what was changed.
+  - The repaired mesh is what Save and export write, and it stays repaired when you turn, scale or
+    undo in the Print tool. Self-intersecting faces are not repaired.
+- **Compare** tab in the Analyze tool: open another version of the model (STL, STEP or any other
+  format Meshwise opens) to see what changed.
+  - The two versions are lined up automatically, or kept where the files put them when those
+    positions already match.
+  - A heat map shows material added (red) and missing (blue) beyond a tolerance you can set.
+    Or show the other version as a see-through overlay, or on its own.
+  - A list of the biggest changes, holes that changed size, moved, appeared or disappeared, and the
+    size, volume and surface area of both versions. Tap an item to fly to it.
+  - Hints when the other file looks like it is in inches or centimetres, or mirrored.
+- **Check** tab in the Print tool: one button checks the model against your printer, nozzle,
+  material and layer height. It looks for build-volume problems, a layer height that doesn't
+  suit the nozzle, walls and details too thin for the nozzle, small holes that will close up,
+  plates thinner than a layer, parts that start in mid-air, overhangs and bridges beyond what the
+  material can do, a base that may tip or warp, and holes in the mesh.
+  - Each issue has a severity, a marker on the model, why it matters and how to fix it, often
+    with a one-tap fix (scale to fit, turn, turn on supports, use a smaller nozzle, repair).
+  - The checks follow common slicer and design-guide limits; they are a guide, not a guarantee.
+- **Nozzle** setting in the Printer tab (0.2, 0.4, 0.6 or 0.8 mm). The estimate's line widths and
+  the Check tab follow it.
+
+### Fixed
+- Reopening a STEP, IGES or BREP file that was replaced by an edited copy of the same size (for
+  example a changed dimension) showed the old model. Converted CAD models are now cached by the
+  file's contents, and Recents opens the file itself before the copy kept from the first open.
+- The update dialog's buttons could end up off screen on short phones.
+- Tab names no longer get cut off with large system text.
+
 ## [1.3.1] - 2026-10-14
 
 A real print estimate: time, filament, weight and cost, worked out like a slicer.

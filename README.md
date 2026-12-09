@@ -101,14 +101,16 @@ install it for you (see [Privacy](#privacy)). To check a download, run `apksigne
 - **Point modes**: free point-to-point distance, circle through three points (radius, diameter, center) and angle, all snapping to corners and edges
 - **Dimensions**: tap the info bar to show the X/Y/Z size of the model
 - **Wall thickness**: gradient or threshold heat map and callouts at the thinnest walls
-- **Overhang** analysis with an adjustable angle, and a **mesh check** for open and non-manifold edges, flipped normals, degenerate faces and shell count
+- **Overhang** analysis with an adjustable angle
+- **Repair**: finds faces turned inside out, holes and cracks, faces with no area, duplicate faces, edges shared by more than two faces and loose debris, and fixes them in one tap. Undo any single repair, hold Before to see the model as loaded, and large holes are only filled when you ask. Self-intersections are not repaired
+- **Compare versions**: open another version of the model (STL, STEP, ...) and see what changed. The two are lined up automatically; added and missing material are coloured with a tolerance you set, or the other version is shown as a see-through overlay. Lists the biggest changes, holes that changed, moved, appeared or disappeared, and the size, volume and area of both
 
 **Work with assemblies**
 - Parts list with search, show/hide, isolate, x-ray the rest, and focus
 - Explode slider, plus a manual mode with a 3-axis drag gizmo, per-part hide and undo
 - Paint parts individually or all at once, and assign materials per part
 
-**Print prep** (one Print tool: Orient · Size · Printer · Estimate)
+**Print prep** (one Print tool: Orient · Size · Printer · Estimate · Check)
 - **Lay flat**: tap any face and the model turns so that face sits on the bed
 - **Suggested orientations**: compares the model's sides and large flat faces by overhang area, contact with the bed and height, and offers the best three
 - Live overhang share, build height and area on the bed for the current orientation, with overhang shading one tap away
@@ -116,6 +118,7 @@ install it for you (see [Privacy](#privacy)). To check a download, run `apksigne
 - **Scale** by percent or to an exact size on one side; one-tap fixes for files exported in inches, cm or meters
 - **Printers**: common Bambu Lab, Prusa, Creality and Elegoo printers or a custom size; the build volume is drawn around the model with "fits", "fits turned 90°" or "scale to fit"
 - **Print estimate**: print time, filament length and weight, and cost, worked out by slicing the model the way a slicer does (walls, top and bottom layers, infill, bridges, overhangs, supports, travel) with your printer's usual slicer settings. Change layer height, infill and pattern, walls and supports and see the result update. Materials from PLA to PC (for metals and resin, the weight of the solid part)
+- **Check**: one button checks the model against your printer, nozzle (0.2–0.8 mm), material and layer height: build volume, walls and details too thin for the nozzle, small holes, parts that start in mid-air, overhangs and bridges, tipping and warping, holes in the mesh. Each issue is marked on the model with why it matters and how to fix it, often in one tap. The limits come from common slicer and design-guide values, so treat it as a guide
 - Exports and projects keep the new orientation and size
 
 **Make it yours**

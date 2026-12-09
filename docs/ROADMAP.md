@@ -79,13 +79,13 @@ All in one **Print** tool (it replaces the Weight button; the print estimate is 
 - [ ] **Screw and insert helper**: a measured hole is matched to the nearest standard size (M2–M8
       clearance, tap drill, common heat-set inserts) with how much it's off
 - [ ] **Bolt circle**: tap three or more holes for the pattern's diameter and spacing
-- [ ] Thin-wall and small-feature warnings for the chosen nozzle size
+- [x] Thin-wall and small-feature warnings for the chosen nozzle size (Print > Check)
 - [ ] Tolerance check between two parts of an assembly (gap or interference)
 
 ## Mesh repair and editing
 
-- [ ] Fix flipped normals, remove degenerate and duplicate faces
-- [ ] Fill small holes so the mesh becomes watertight
+- [x] Fix flipped normals, remove degenerate and duplicate faces (Analyze > Repair)
+- [x] Fill small holes so the mesh becomes watertight
 - [ ] Split a mesh into its separate shells, delete or keep parts, merge parts
 - [ ] Simple cut: split the model with the section plane and export both halves
 - [ ] Reduce triangle count (decimate) for huge scans before sharing
@@ -101,7 +101,7 @@ All in one **Print** tool (it replaces the Weight button; the print estimate is 
 - [ ] Open a model from a direct download link (optional, uses the network only when asked)
 - [ ] Annotated screenshots: draw arrows and notes on a snapshot before sharing
 - [ ] Measurement report: a PNG or PDF with the model and all measurements
-- [ ] Compare two versions of a model (overlay and highlight differences)
+- [x] Compare two versions of a model (overlay and highlight differences; Analyze > Compare)
 - [ ] Home-screen shortcut for a recent model
 
 ## Viewing
