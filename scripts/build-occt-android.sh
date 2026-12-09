@@ -44,12 +44,14 @@ TOOLKITS="TKDESTEP TKDEIGES TKXCAF TKBinXCAF TKMesh TKBRep"
 # Size/speed flags: sections allow the final link to drop unused code.
 OPT_FLAGS="-O2 -g0 -ffunction-sections -fdata-sections -fvisibility-inlines-hidden -DNDEBUG"
 
+# CMake 4 refuses OCCT 7.8's old minimum version unless told which policies to assume.
 cmake -S "$SRC" -B "$BUILD" -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI="$ABI" \
   -DANDROID_PLATFORM=android-26 \
   -DANDROID_STL=c++_shared \
   -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
   -DCMAKE_C_FLAGS_RELEASE="$OPT_FLAGS" \
   -DCMAKE_CXX_FLAGS_RELEASE="$OPT_FLAGS" \
   -DCMAKE_INSTALL_PREFIX="$PREFIX" \
