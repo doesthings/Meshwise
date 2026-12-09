@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -259,8 +260,9 @@ fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect:
                     Text(
                         label(o),
                         color = if (sel) scheme.onPrimaryContainer else scheme.onSurface,
-                        // Five or more options get a smaller label so words like "Estimate" fit a phone.
-                        style = if (n >= 5) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                        // Five or more options (or four with large system text) get a smaller label so
+                        // words like "Estimate" and "Thickness" fit a phone.
+                        style = if (n >= 5 || (n >= 4 && LocalDensity.current.fontScale > 1.15f)) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

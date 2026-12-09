@@ -68,8 +68,10 @@ fun UpdateDialog(vm: ViewerViewModel, info: UpdateInfo, onOpenPage: () -> Unit) 
                 }
                 if (info.notes.isNotEmpty()) {
                     Text(stringResource(R.string.update_whats_new), style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+                    // Shrinks on short screens so the buttons below always stay on screen.
                     Column(
-                        Modifier.fillMaxWidth().heightIn(max = 340.dp).clip(RoundedCornerShape(16.dp)).background(scheme.surfaceContainerLowest.copy(alpha = 0.6f))
+                        Modifier.weight(1f, fill = false).fillMaxWidth().heightIn(max = 340.dp).clip(RoundedCornerShape(16.dp))
+                            .background(scheme.surfaceContainerLowest.copy(alpha = 0.6f))
                             .verticalScroll(rememberScrollState()).padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
